@@ -66,6 +66,16 @@ The hub framed by the T3 desktop (`?embed=t3`) is T3's, not ours: one theme laye
   with Send, a live run). If it has no action of its own, it is a row.
 - **One primary action per screen.** At most one filled button; the rest are gray or plain. A list of decisions
   is the exception: each card's Send is that card's one primary.
+- **Pinned composer (phone).** One per screen (`PinnedComposer`): it grows and gets its keys with the keyboard, moves
+  by transform with the visible viewport, and a tap focuses it without scrolling the page. Replying and editing use it
+  too, under a slim line with a cross (`note`), with what is answered scrolled just above it (`reveal`). A swipe down
+  closes the keyboard. The page keeps room under itself for it. A long field (an issue's title and description) is
+  written in a `FullSheet`, never in the page.
+- **Comment threads.** One `ThreadCard` per thread, its comments split by hairlines and a "Reply…" row at its foot;
+  activity between cards is a one-line `ThreadLine`. A comment's actions are all behind its ··· menu (a long press on a
+  phone opens it too); reactions show only when there are some.
+- **Mentions.** An @handle the board knows is a pill (`Markdown`'s `mentions`; the viewer's own is solid), found by the
+  same rule the backend uses (`mentionSpans` in core). Code and links stay text.
 - **Text budget.** A title is one line (≤ 40 characters), a detail one line (≤ 60), a footnote two sentences. If it
   needs more, it is a page.
 - **Controls sit at the end of their row.** A switch is a `SwitchRow`, a choice a `ChipMenu` in `trailing`, a short

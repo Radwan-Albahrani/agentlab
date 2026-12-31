@@ -41,7 +41,11 @@ const styles = stylex.create({
     minHeight: '100dvh',
     boxSizing: 'border-box',
     paddingTop: { default: 'calc(env(safe-area-inset-top) + 56px)', [media.desktop]: 72 },
-    paddingBottom: { default: 'calc(env(safe-area-inset-bottom) + 112px)', [media.desktop]: 64 },
+    // a pinned composer says how much room it takes, keyboard and all
+    paddingBottom: {
+      default: 'max(calc(env(safe-area-inset-bottom) + 112px), calc(var(--composer-room, 0px) + 16px))',
+      [media.desktop]: 64,
+    },
     paddingInlineStart: {
       default: `max(${space.xl}, env(safe-area-inset-left))`,
       [media.desktop]: `calc(${page.sidebar} + ${page.gutter})`,
@@ -230,7 +234,12 @@ function Actions({ actions, more }: { actions?: ReactNode; more: MoreItem[] }) {
             <ScreenItems />
             <MenuGroup>
               {more.map((m) => (
-                <MenuItem key={m.label} onClick={m.onSelect}>
+                <MenuItem
+                  key={m.label}
+                  onSelect={() => {
+                    m.onSelect();
+                  }}
+                >
                   <Icon name={m.icon} />
                   {m.label}
                 </MenuItem>

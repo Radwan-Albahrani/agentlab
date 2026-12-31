@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useLocation, useParams } from 'react-router';
 import { ApiError } from '@/shared/api/client';
 import { openOutside } from '@/shared/api/embed';
@@ -12,25 +12,22 @@ import {
   useDocketBoards,
   useDocketInbox,
   useDocketIssue,
-  useDocketUpload,
   type DocketAct,
 } from '@/features/docket/api/docket';
 import type {
   AskView as DocketAsk,
   Board as DocketBoard,
-  CommentView as DocketComment,
   Issue as DocketIssue,
   IssueCard as DocketCard,
-  MentionRun as DocketMentionRun,
 } from '@agentlab/core/docket';
 import {
   bulkShown,
   findCard,
   haltLine,
-  historyLine,
   isClosedType,
   isHalting,
   isRunning,
+  mentionsOf,
   myAgent,
   PRIORITY_LABEL,
   RELATION_KINDS,
@@ -42,54 +39,39 @@ import {
   type BulkValues,
   estimateLabel,
 } from '@/features/docket/utils/docket';
-import { isUploading, toggleTask } from '@/features/docket/utils/editing';
+import { toggleTask } from '@/features/docket/utils/editing';
 import { useFeedback } from '@/shared/hooks/feedback';
-import { foldRuns } from '@/shared/utils/fold';
 import { ago, dayMonth, plural } from '@/shared/utils/format';
 import { SECOND_MS } from '@/shared/utils/time-units';
 import { couldNot } from '@/shared/utils/jobs';
-import { randomUuid } from '@/shared/utils/uuid';
 import {
   useWide,
   useNow,
+  AddChip,
   AgentMark,
   BarButton,
   ChipMenu,
+  ChipRow,
   FieldRow,
-  FormatBar,
   BoardGlyph,
   GlyphTile,
   Inline,
   link,
   page,
-  PersonMark,
   PickerSheet,
-  PinnedComposer,
   press,
-  SendButton,
   RowMenu,
   say,
   Screen,
   SheetChip,
   Stack,
   Text,
-  Thread,
-  ThreadDim,
-  ThreadFold,
-  ThreadFoot,
-  ThreadGone,
-  ThreadMark,
-  ThreadName,
-  ThreadReaction,
-  ThreadRow,
-  ThreadTag,
   type RowAction,
   Button,
   Disclosure,
   EmptyState,
   Group,
   Icon,
-  ScrollRow,
   Row,
   SkeletonRows,
 } from '@agentlab/ui';
@@ -103,7 +85,9 @@ import {
   RailRow,
 } from '@/features/docket/components/IssuePage';
 import { DecisionCard } from '@/shared/components/DecisionCard';
-import { Editor, FORMAT_KEYS, Prose, type EditorHandle, type Upload } from '@/features/docket/components/Editor';
+import { Editor, Prose, type Upload } from '@/features/docket/components/Editor';
+import { Activity, useIssueUpload } from './Activity';
+import { EditSheet } from './EditSheet';
 import { LabelDot, LabelPill, PriorityIcon, StatusMark } from '@/features/docket/components/IssueMarks';
 import { Markdown } from '@/shared/components/Markdown';
 import { RunLine, RunSteps, Waits } from '@/features/docket/components/IssueCard';
@@ -115,10 +99,9 @@ import { actorMark, IssuePick, MoveIssues, moveTargets, PropSheet, useStopFirst,
 
 // One issue whole, as Linear's app lays it out: its key small in the bar and its title as the heading, its properties
 // as chips right under it (a rail at the right on a desktop), what waits on you, the description, the agent's card,
-// its sub-issues, relations and links, and one activity of history and comment threads, the composer pinned at the
-// foot on a phone. A viewer reads it all and comments; the rest stays still.
+// its sub-issues, relations and links, and its Activity. A phone's page shows only what is there; a viewer reads it
+// all and comments.
 
-const ATTACH = { value: 'attach', label: 'Attach an image or a PDF', icon: 'photo' } as const;
 const NOTE_MAX = 200; // a longer note on the run is cut here, and whole behind Details
 
 const ASK: Record<DocketAsk['kind'], { title: string; yes: string; no: string }> = {
@@ -146,12 +129,6 @@ const openStatus = (d: DocketBoard, card: DocketCard) =>
   isClosedType(d.statuses.find((s) => s.id === card.status)?.type ?? 'backlog') ? undefined : card.status;
 
 const linkTo = (card: DocketCard) => `${window.location.origin}/docket/${card.identifier}`;
-
-/** A file put on the issue's board from one of its editors, and linked to the issue (on a board synced with Linear). */
-function useIssueUpload(d: DocketBoard, card: DocketCard): Upload {
-  const up = useDocketUpload(d.board.key);
-  return useCallback<Upload>((file, onProgress) => up(file, card.id, onProgress), [up, card.id]);
-}
 
 export default function IssuePage() {
   const { ref = '' } = useParams();
@@ -204,8 +181,10 @@ function Body({
   const boards = useDocketBoards().data?.boards ?? [];
   const canEdit = roleAtLeast(d.board.role, 'member');
   const [kind, setKind] = useState<PickKind | null>(null);
-  const [editing, setEditing] = useState(false);
+  // the description in the page on a desktop; on a phone the title or description in a sheet
+  const [editing, setEditing] = useState<'title' | 'body' | null>(null);
   const [addingLink, setAddingLink] = useState(false);
+  const [relation, setRelation] = useState<(typeof RELATION_KINDS)[number] | null>(null);
   const wide = useWide();
   const [moving, setMoving] = useState<DocketCard[] | null>(null);
   const [movingTo, setMovingTo] = useState<Parameters<typeof MoveIssues>[0]['to']>(null);
@@ -245,7 +224,7 @@ function Body({
       const k = KEYS[e.key];
       if (e.key === 'e') {
         e.preventDefault();
-        setEditing(true);
+        setEditing('body');
       } else if (k) {
         e.preventDefault();
         setKind(k);
@@ -279,7 +258,20 @@ function Body({
   };
   const subscribe = () => act('subscribe', { issue: card.id, on: !subscribed });
   const elsewhere = moveTargets(boards, d.board.key);
+  const description = whole?.issue.body ?? '';
   const more: RowAction[] = [
+    // a desktop has its button under the words
+    ...(canEdit && !wide && description.trim()
+      ? [
+          {
+            label: 'Edit the description',
+            icon: 'edit',
+            onSelect: () => {
+              setEditing('body');
+            },
+          },
+        ]
+      : []),
     { label: 'Copy link', icon: 'link', onSelect: () => void copy() },
     ...(card.linear.url
       ? [
@@ -341,7 +333,7 @@ function Body({
   const labelDots = card.labels
     .slice(0, 3)
     .map((l) => <LabelDot key={l} color={d.labels.find((x) => x.name === l)?.color || 'currentColor'} />);
-  const props: { kind: PickKind | 'parent'; name: string; icon: ReactNode; value: string; empty: boolean }[] = [
+  const props: { kind: PropKind; name: string; icon: ReactNode; value: string; empty: boolean }[] = [
     {
       kind: 'status',
       name: 'Status',
@@ -414,7 +406,35 @@ function Body({
   ];
   // a viewer sees only what is set
   const shownProps = canEdit ? props : props.filter((p) => !p.empty);
-  const description = whole?.issue.body ?? '';
+  const statusFor = openStatus(d, card);
+  const addSubIssue = () => {
+    create({ parent: card.id, status: statusFor });
+  };
+  // a phone's "+": what is not set yet, and the parts that have no section while empty
+  const adds: RowAction[] = [
+    ...props
+      .filter((p) => p.empty)
+      .map((p) => ({
+        label: p.kind === 'parent' ? 'Parent issue' : p.name === 'Due' ? 'Due date' : p.name,
+        icon: PROP_GLYPH[p.kind],
+        onSelect: () => open(p.kind)?.(),
+      })),
+    { label: 'Sub-issue', icon: 'plus', onSelect: addSubIssue },
+    ...RELATION_KINDS.map((k) => ({
+      label: `${RELATION_LABEL[k]}…`,
+      icon: 'link',
+      onSelect: () => {
+        setRelation(k);
+      },
+    })),
+    {
+      label: 'Link',
+      icon: 'external',
+      onSelect: () => {
+        setAddingLink(true);
+      },
+    },
+  ];
 
   return (
     <Screen
@@ -474,21 +494,28 @@ function Body({
         }
       >
         <IssueHead>
-          <IssueTitle title={card.title} onSave={canEdit ? (title) => edit({ title }) : undefined} />
+          <IssueTitle
+            title={card.title}
+            onSave={canEdit && wide ? (title) => edit({ title }) : undefined}
+            onOpen={
+              canEdit && !wide
+                ? () => {
+                    setEditing('title');
+                  }
+                : undefined
+            }
+          />
           {!wide && (
-            <ScrollRow label="Properties" wrap>
-              {shownProps.map((p) => (
-                <SheetChip
-                  key={p.kind}
-                  icon={p.icon}
-                  empty={p.empty}
-                  label={`${p.name}: ${p.value}`}
-                  onPress={open(p.kind)}
-                >
-                  {p.value}
-                </SheetChip>
-              ))}
-            </ScrollRow>
+            <ChipRow label="Properties" bleed>
+              {props
+                .filter((p) => !p.empty)
+                .map((p) => (
+                  <SheetChip key={p.kind} icon={p.icon} label={`${p.name}: ${p.value}`} onPress={open(p.kind)}>
+                    {p.value}
+                  </SheetChip>
+                ))}
+              {canEdit && <AddChip label="Add to the issue" actions={adds} />}
+            </ChipRow>
           )}
           {parent && (
             <Group>
@@ -528,13 +555,13 @@ function Body({
         </IssueHead>
         {whole && (
           <Stack gap="none" label="Description">
-            {editing ? (
+            {editing === 'body' && wide ? (
               <Description
                 d={d}
                 body={description}
                 upload={upload}
                 onDone={() => {
-                  setEditing(false);
+                  setEditing(null);
                 }}
                 onSave={(body) => edit({ body })}
               />
@@ -543,23 +570,24 @@ function Body({
                 <Prose
                   text={description}
                   board={d.board.id}
+                  mentions={mentionsOf(d)}
                   empty="Add a description…"
                   onEdit={
                     canEdit
                       ? () => {
-                          setEditing(true);
+                          setEditing('body');
                         }
                       : undefined
                   }
                   onToggleTask={canEdit ? (n) => edit({ body: toggleTask(description, n) }) : undefined}
                 />
-                {canEdit && description.trim() && (
+                {canEdit && wide && description.trim() && (
                   <Inline>
                     <Button
                       variant="plain"
                       size="sm"
                       onClick={() => {
-                        setEditing(true);
+                        setEditing('body');
                       }}
                     >
                       <Icon name="edit" />
@@ -575,8 +603,16 @@ function Body({
         {card.ask && <Decision card={card} d={d} act={act} />}
         <Jobs card={card} d={d} whole={whole} act={act} />
         {card.chat ? <ChatPanel card={card} /> : agentBox && <Agent card={card} d={d} canEdit={canEdit} act={act} />}
-        <SubIssues card={card} d={d} whole={whole} canEdit={canEdit} act={act} onCreate={create} />
-        <Relations card={card} d={d} whole={whole} canEdit={canEdit} act={act} />
+        <SubIssues card={card} d={d} whole={whole} canEdit={canEdit} act={act} onAdd={addSubIssue} />
+        <Relations
+          card={card}
+          d={d}
+          whole={whole}
+          canEdit={canEdit}
+          act={act}
+          adding={relation}
+          onAdding={setRelation}
+        />
         <Links
           card={card}
           whole={whole}
@@ -596,6 +632,19 @@ function Body({
           onSubscribe={whole ? subscribe : undefined}
         />
       </IssueLayout>
+      {canEdit && !wide && whole && editing && (
+        <EditSheet
+          d={d}
+          title={card.title}
+          body={description}
+          focus={editing}
+          upload={upload}
+          onSave={edit}
+          onClose={() => {
+            setEditing(null);
+          }}
+        />
+      )}
       {canEdit && (
         <>
           <PropSheet
@@ -660,6 +709,19 @@ function Body({
     </Screen>
   );
 }
+
+type PropKind = Exclude<PickKind, 'board' | 'more' | 'day'> | 'parent';
+
+const PROP_GLYPH: Record<PropKind, string> = {
+  status: 'check',
+  priority: 'bolt',
+  assignee: 'person',
+  labels: 'tag',
+  estimate: 'hash',
+  due: 'calendar',
+  parent: 'library',
+  project: 'folder',
+};
 
 /** The description in its editor: saved when the editor is left or on Cmd+Enter, Escape drops the change. */
 function Description({
@@ -888,6 +950,9 @@ function Agent({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; ca
   const pr = card.pr;
   const steps = stepsOf(card);
   const result = pr ? '' : card.result;
+  const mentions = mentionsOf(d);
+  // what waits on someone's hand, or went wrong, is never folded away
+  const urgent = card.waitsOn === 'you' || card.waitsOn === 'stuck' || card.stage === 'failed';
   const actions = [
     canEdit && !agent && mine && (
       <Button
@@ -943,6 +1008,39 @@ function Agent({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; ca
     ),
     card.watcher && <MergedWork key="watch" card={card} />,
   ].filter(Boolean);
+  // a phone shows the steps and the line that matters now, the rest behind Details
+  const bad = (n: string) => n === 'Not synced with Linear.';
+  const noted = (list: string[]) =>
+    list.map((n) => (
+      <Text key={n} variant="footnote" tone={bad(n) ? 'bad' : 'muted'}>
+        {n}
+      </Text>
+    ));
+  const always = wide || urgent;
+  const open = noted(notes.filter((n) => always || bad(n)));
+  const folded = noted(notes.filter((n) => !always && !bad(n)));
+  const markdown = (text: string) => <Markdown text={text} board={d.board.id} mentions={mentions} compact />;
+  const lines = [
+    card.picked && card.stage && (
+      <Text key="picked" variant="footnote" tone="muted">
+        {card.picked}
+      </Text>
+    ),
+    pr && !wide && <Text key="pr" variant="footnote" tone="muted">{`Pull request #${pr.number} · ${pr.repo}`}</Text>,
+    result &&
+      (wide && result.length > NOTE_MAX ? (
+        <Stack key="result" gap="tight">
+          <Text variant="footnote" tone="muted">
+            {clipWords(oneLine(result), NOTE_MAX)}
+          </Text>
+          <Disclosure summary="Full result">{markdown(result)}</Disclosure>
+        </Stack>
+      ) : (
+        <div key="result">{markdown(result)}</div>
+      )),
+    card.doneWhen.length > 0 && <DoneWhen key="done" criteria={card.doneWhen} board={d.board.id} mentions={mentions} />,
+  ].filter(Boolean);
+  const more = long && (wide ? <Disclosure summary="Details">{markdown(note)}</Disclosure> : markdown(note));
   return (
     <AgentPanel label="The agent's run" actions={actions.length ? actions : undefined}>
       <RunSteps names={steps.names} at={steps.at} tone={tone} />
@@ -960,35 +1058,25 @@ function Agent({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; ca
             </Text>
           )}
         </Inline>
-        {card.picked && card.stage && (
-          <Text variant="footnote" tone="muted">
-            {card.picked}
-          </Text>
-        )}
-        {pr && !wide && <Text variant="footnote" tone="muted">{`Pull request #${pr.number} · ${pr.repo}`}</Text>}
-        {result &&
-          (result.length > NOTE_MAX ? (
-            <>
-              <Text variant="footnote" tone="muted">
-                {clipWords(oneLine(result), NOTE_MAX)}
-              </Text>
-              <Disclosure summary="Full result">
-                <Markdown text={result} board={d.board.id} compact />
+        {wide ? (
+          <>
+            {lines}
+            {open}
+            {more}
+          </>
+        ) : (
+          <>
+            {open}
+            {(lines.length > 0 || folded.length > 0 || more) && (
+              <Disclosure summary="Details">
+                <Stack gap="tight">
+                  {lines}
+                  {folded}
+                  {more}
+                </Stack>
               </Disclosure>
-            </>
-          ) : (
-            <Markdown text={result} board={d.board.id} compact />
-          ))}
-        {card.doneWhen.length > 0 && <DoneWhen criteria={card.doneWhen} board={d.board.id} />}
-        {notes.map((n) => (
-          <Text key={n} variant="footnote" tone={n === 'Not synced with Linear.' ? 'bad' : 'muted'}>
-            {n}
-          </Text>
-        ))}
-        {long && (
-          <Disclosure summary="Details">
-            <Markdown text={note} board={d.board.id} compact />
-          </Disclosure>
+            )}
+          </>
         )}
       </Stack>
     </AgentPanel>
@@ -1023,14 +1111,15 @@ function SubIssues({
   whole,
   canEdit,
   act,
-  onCreate,
+  onAdd,
 }: {
   card: DocketCard;
   d: DocketBoard;
   whole: DocketIssue | undefined;
   canEdit: boolean;
   act: DocketAct;
-  onCreate: (preset: IssuePreset) => void;
+  /** Opens the whole new-issue form for a sub-issue. */
+  onAdd: () => void;
 }) {
   const wide = useWide();
   const kids = (whole?.children ?? [])
@@ -1038,10 +1127,8 @@ function SubIssues({
     .filter((c): c is DocketCard => !!c);
   const done = kids.filter((k) => k.closed).length;
   const statusFor = openStatus(d, card);
-  if (!canEdit && !kids.length) return null;
-  const details = () => {
-    onCreate({ parent: card.id, status: statusFor });
-  };
+  // a phone adds the first one from "+", not from an empty section
+  if (!kids.length && !(wide && canEdit)) return null;
   return (
     <IssueSection
       title="Sub-issues"
@@ -1050,7 +1137,7 @@ function SubIssues({
       // a desktop types one in the line below; More… opens the whole form
       action={
         canEdit && wide ? (
-          <Button variant="plain" size="sm" onClick={details}>
+          <Button variant="plain" size="sm" onClick={onAdd}>
             More…
           </Button>
         ) : undefined
@@ -1086,7 +1173,7 @@ function SubIssues({
           />
         ) : (
           <Inline>
-            <Button variant="plain" size="sm" onClick={details}>
+            <Button variant="plain" size="sm" onClick={onAdd}>
               <Icon name="plus" />
               Add sub-issue
             </Button>
@@ -1104,16 +1191,38 @@ function Relations({
   whole,
   canEdit,
   act,
+  adding,
+  onAdding,
 }: {
   card: DocketCard;
   d: DocketBoard;
   whole: DocketIssue | undefined;
   canEdit: boolean;
   act: DocketAct;
+  /** The kind being added: its issue is picked next. */
+  adding: (typeof RELATION_KINDS)[number] | null;
+  onAdding: (kind: (typeof RELATION_KINDS)[number] | null) => void;
 }) {
-  const [relation, setRelation] = useState<(typeof RELATION_KINDS)[number] | null>(null);
+  const wide = useWide();
   const relations = whole?.relations ?? [];
-  if (!canEdit && !relations.length) return null;
+  const pick = canEdit && (
+    <IssuePick
+      d={d}
+      open={adding !== null}
+      title={adding ? `${RELATION_LABEL[adding]}…` : 'Relation'}
+      value=""
+      exclude={[card.id]}
+      onClose={() => {
+        onAdding(null);
+      }}
+      onPick={(to) => {
+        if (adding && to) void act('relate', { issue: card.id, type: adding, to });
+        onAdding(null);
+      }}
+    />
+  );
+  // a phone adds the first one from "+", not from an empty section
+  if (!relations.length && !(wide && canEdit)) return pick;
   return (
     <IssueSection
       title="Relations"
@@ -1127,7 +1236,7 @@ function Relations({
             actions={RELATION_KINDS.map((k) => ({
               label: `${RELATION_LABEL[k]}…`,
               onSelect: () => {
-                setRelation(k);
+                onAdding(k);
               },
             }))}
           />
@@ -1161,22 +1270,7 @@ function Relations({
           })}
         </Group>
       )}
-      {canEdit && (
-        <IssuePick
-          d={d}
-          open={relation !== null}
-          title={relation ? `${RELATION_LABEL[relation]}…` : 'Relation'}
-          value=""
-          exclude={[card.id]}
-          onClose={() => {
-            setRelation(null);
-          }}
-          onPick={(to) => {
-            if (relation && to) void act('relate', { issue: card.id, type: relation, to });
-            setRelation(null);
-          }}
-        />
-      )}
+      {pick}
     </IssueSection>
   );
 }
@@ -1245,589 +1339,5 @@ function Links({
         />
       )}
     </IssueSection>
-  );
-}
-
-type Entry =
-  | { at: number; kind: 'log'; key: string; icon: string; text: string }
-  | {
-      at: number;
-      kind: 'thread';
-      key: string;
-      root: DocketComment;
-      replies: DocketComment[];
-      runs: DocketMentionRun[];
-    };
-
-/** The history and the comment threads in one timeline, oldest first (a thread at its first comment's time). A
- * companion asked in a thread shows there until its answer comes. */
-function timeline(whole: DocketIssue, d: DocketBoard): Entry[] {
-  const issue = (ref: string) =>
-    d.issues.find((c) => c.id === ref || c.identifier === ref)?.identifier ?? 'another issue';
-  const out: Entry[] = [];
-  whole.history.forEach((e, i) => {
-    const line = historyLine(e, issue, d.me.name);
-    if (line) out.push({ at: e.at, kind: 'log', key: `log-${i}`, ...line });
-  });
-  const rootOf = new Map(whole.comments.map((c) => [c.id, c.parent || c.id]));
-  for (const root of whole.comments.filter((c) => !c.parent))
-    out.push({
-      at: root.created,
-      kind: 'thread',
-      key: root.id,
-      root,
-      replies: whole.comments.filter((c) => c.parent === root.id).toSorted((a, b) => a.created - b.created),
-      runs: whole.mentions.filter((r) => r.state !== 'answered' && rootOf.get(r.comment) === root.id),
-    });
-  return out.toSorted((a, b) => a.at - b.at);
-}
-
-/** Comments go up at once and come back with Docket's copy; a refused one is put back in the composer. When the refusal
- * is an @mentioned agent that can't read the board, its toast gives the agent access in one tap and sends the comment
- * again; `later` then clears the composer. */
-function useComments(act: DocketAct, card: DocketCard, d: DocketBoard) {
-  const issueRef = card.identifier;
-  const send = async (body: string, parent = '', later?: () => void): Promise<boolean> => {
-    const c: DocketComment = {
-      id: randomUuid(),
-      parent,
-      body: body.trim(),
-      author: { kind: 'person', email: d.me.email },
-      authorName: d.me.name,
-      created: Date.now(),
-      edited: 0,
-      deleted: false,
-      reactions: [],
-      mentions: [],
-      linear: false,
-      resolved: 0,
-      resolvedBy: '',
-    };
-    try {
-      const reply = await act(
-        'comment',
-        { issue: card.id, body: c.body, id: c.id, ...(parent ? { parent } : {}) },
-        {
-          issue: { ref: issueRef, shown: (i) => ({ ...i, comments: [...i.comments, c] }) },
-          quiet: true,
-          rethrow: true,
-        },
-      );
-      if (reply?.message.startsWith('Asked')) say(reply.message);
-      return !!reply;
-    } catch (e) {
-      const offer = e instanceof ApiError ? e.offer : undefined;
-      const why = errorText(e);
-      say(
-        why,
-        offer
-          ? {
-              bad: true,
-              action: {
-                label: `Give ${offer.name} access`,
-                run: async () => {
-                  const granted = await act(
-                    'set-grant',
-                    { board: offer.board, agent: offer.agent, level: offer.level },
-                    { quiet: true },
-                  );
-                  if (granted && (await send(body, parent, later))) later?.();
-                },
-              },
-            }
-          : { bad: true },
-      );
-      return false;
-    }
-  };
-  const patch = (id: string, change: (c: DocketComment) => DocketComment) => ({
-    ref: issueRef,
-    shown: (i: DocketIssue) => ({ ...i, comments: i.comments.map((c) => (c.id === id ? change(c) : c)) }),
-  });
-  return { send, patch };
-}
-type Comments = ReturnType<typeof useComments>;
-
-function Activity({
-  card,
-  d,
-  whole,
-  act,
-  subscribed,
-  onSubscribe,
-}: {
-  card: DocketCard;
-  d: DocketBoard;
-  whole: DocketIssue | undefined;
-  act: DocketAct;
-  subscribed: boolean;
-  onSubscribe?: () => unknown;
-}) {
-  const comments = useComments(act, card, d);
-  const upload = useIssueUpload(d, card);
-  const now = useNow(60_000);
-  const wide = useWide();
-  const entries = useMemo(() => (whole ? timeline(whole, d) : []), [whole, d]);
-  // comments are the focus: stretches of activity fold to their first and last until tapped open
-  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
-  const shown = useMemo(() => foldRuns(entries, (e) => e.kind === 'log', unfolded), [entries, unfolded]);
-  const [draft, setDraft] = useState('');
-  const editor = useRef<EditorHandle>(null);
-  // a phone's composer, pinned at the foot, opens up while it has the focus
-  const [opened, setOpened] = useState(false);
-  const { pageFoot } = useShell();
-  const [me] = useState(() => ({})); // this screen's claim on the foot
-  useLayoutEffect(() => {
-    if (wide) return;
-    pageFoot(me, opened ? 'open' : 'shut');
-    return () => {
-      pageFoot(me, 'none');
-    };
-  }, [wide, opened, pageFoot, me]);
-  const send = async () => {
-    const body = draft;
-    if (!body.trim() || isUploading(body)) return;
-    setDraft('');
-    const sent = await comments.send(body, '', () => {
-      setDraft((kept) => (kept === body ? '' : kept));
-    });
-    if (!sent) setDraft(body);
-  };
-  const canSend = !!draft.trim() && !isUploading(draft);
-  return (
-    <IssueSection
-      title="Activity"
-      action={
-        onSubscribe && (
-          <Button variant="plain" size="sm" onClick={() => void onSubscribe()}>
-            {subscribed ? 'Unsubscribe' : 'Subscribe'}
-          </Button>
-        )
-      }
-    >
-      {entries.length > 0 && (
-        <Thread label="History and comments" cards>
-          {shown.map((e) =>
-            'fold' in e ? (
-              <ThreadFold
-                key={`fold-${e.key}`}
-                label={`Show ${plural(e.hidden.length, 'activity item')}`}
-                onOpen={() => {
-                  setUnfolded((was) => new Set(was).add(e.key));
-                }}
-              />
-            ) : e.kind === 'log' ? (
-              <ThreadRow key={e.key} gutter={<ThreadMark icon={e.icon} />} time={ago(e.at, now)} label={e.text}>
-                <ThreadDim>{e.text}</ThreadDim>
-              </ThreadRow>
-            ) : (
-              <CommentThread key={e.key} d={d} card={card} entry={e} act={act} comments={comments} now={now} />
-            ),
-          )}
-        </Thread>
-      )}
-      {wide ? (
-        <Editor
-          d={d}
-          value={draft}
-          onChange={setDraft}
-          upload={upload}
-          label="Comment"
-          placeholder="Leave a comment…"
-          hint="@ to mention someone"
-          onSubmit={send}
-          actions={
-            <Button variant="filled" size="sm" disabled={!canSend} onClick={() => void send()}>
-              Comment
-            </Button>
-          }
-        />
-      ) : (
-        // a phone's composer waits on the foot of the page and rides the keyboard, its keys under it while written in
-        <PinnedComposer
-          label="Comment on the issue"
-          trailing={<SendButton label="Comment" disabled={!canSend} onClick={send} />}
-          tools={
-            opened && (
-              <FormatBar
-                keys={[...FORMAT_KEYS, ATTACH]}
-                onPress={(k) => {
-                  if (k === 'attach') editor.current?.attach();
-                  else editor.current?.format(k);
-                }}
-              />
-            )
-          }
-        >
-          <Editor
-            d={d}
-            value={draft}
-            onChange={setDraft}
-            upload={upload}
-            label="Comment"
-            placeholder="Leave a comment…"
-            size="line"
-            plain
-            handle={editor}
-            onSubmit={send}
-            onFocus={() => {
-              setOpened(true);
-            }}
-            onBlur={() => {
-              setOpened(false);
-            }}
-          />
-        </PinnedComposer>
-      )}
-    </IssueSection>
-  );
-}
-
-const authorName = (d: DocketBoard, c: DocketComment) =>
-  c.author.kind === 'person' && c.author.email === d.me.email ? 'You' : c.authorName;
-const face = (d: DocketBoard, c: DocketComment) =>
-  c.author.kind === 'agent' ? (
-    <AgentMark name={c.authorName} size="small" />
-  ) : (
-    <PersonMark name={c.author.kind === 'person' && c.author.email === d.me.email ? d.me.name : c.authorName} />
-  );
-
-/** A companion (or an agent) asked by an @mention: thinking while it runs, then why it could not answer. */
-function RunRow({ d, run, now }: { d: DocketBoard; run: DocketMentionRun; now: number }) {
-  const live = run.state === 'queued' || run.state === 'started';
-  const name =
-    (run.companion ? d.companions.find((c) => c.agent === run.agent && c.handle === run.companion)?.name : '') ||
-    run.companion ||
-    run.agent;
-  return (
-    <ThreadRow nested first={false} gutter={<AgentMark name={name} size="small" />} time={ago(now, now)} label={name}>
-      <ThreadDim>
-        {live
-          ? `${name} is ${run.state === 'queued' ? 'about to answer' : 'thinking'}…`
-          : `${name} could not answer${run.reason ? `: ${run.reason}` : '.'}`}
-      </ThreadDim>
-    </ThreadRow>
-  );
-}
-
-function CommentThread({
-  d,
-  card,
-  entry,
-  act,
-  comments,
-  now,
-}: {
-  d: DocketBoard;
-  card: DocketCard;
-  entry: Extract<Entry, { kind: 'thread' }>;
-  act: DocketAct;
-  comments: Comments;
-  now: number;
-}) {
-  const [replying, setReplying] = useState(false);
-  const [draft, setDraft] = useState('');
-  const upload = useIssueUpload(d, card);
-  // a resolved thread folds to one line, as in Linear; a tap opens it
-  const [opened, setOpened] = useState(false);
-  const { root } = entry;
-  const resolved = root.resolved > 0;
-  const send = async () => {
-    const body = draft;
-    if (!body.trim() || isUploading(body)) return;
-    setDraft('');
-    const sent = await comments.send(body, root.id, () => {
-      setDraft((kept) => (kept === body ? '' : kept));
-      setReplying(false);
-    });
-    if (!sent) setDraft(body);
-    else setReplying(false);
-  };
-  const resolve = async (on: boolean) => {
-    setOpened(false);
-    await act(
-      'resolve-thread',
-      { comment: root.id, resolved: on },
-      {
-        quiet: true,
-        issue: comments.patch(root.id, (x) => ({
-          ...x,
-          resolved: on ? Date.now() : 0,
-          resolvedBy: on ? d.me.name : '',
-        })),
-      },
-    );
-  };
-  const name = authorName(d, root);
-  if (resolved && !opened) {
-    const said = root.deleted ? 'This comment was deleted.' : (root.body.split('\n').find((l) => l.trim()) ?? '');
-    return (
-      <ThreadRow
-        gutter={<ThreadMark icon="check" />}
-        head={
-          <>
-            <ThreadName>{name}</ThreadName>
-            <ThreadTag>Resolved</ThreadTag>
-            {entry.replies.length > 0 && <ThreadDim>{plural(entry.replies.length, 'reply', 'replies')}</ThreadDim>}
-          </>
-        }
-        time={ago(root.created, now)}
-        label={`Resolved thread by ${name}`}
-      >
-        <ThreadDim>{said}</ThreadDim>
-        <ThreadFoot>
-          <Button
-            variant="plain"
-            size="sm"
-            onClick={() => {
-              setOpened(true);
-            }}
-          >
-            Show the thread
-          </Button>
-        </ThreadFoot>
-      </ThreadRow>
-    );
-  }
-  const shared = { d, card, act, comments, now };
-  return (
-    <>
-      <OneComment
-        c={root}
-        {...shared}
-        onReply={() => {
-          setReplying(true);
-        }}
-        onResolve={resolved ? undefined : () => void resolve(true)}
-      />
-      {entry.replies.map((r) => (
-        <OneComment key={r.id} c={r} {...shared} nested />
-      ))}
-      {entry.runs.map((r) => (
-        <RunRow key={r.id} d={d} run={r} now={now} />
-      ))}
-      {replying && (
-        <ThreadRow nested first={false} time="" label="Reply">
-          <Editor
-            d={d}
-            value={draft}
-            onChange={setDraft}
-            upload={upload}
-            label="Reply"
-            placeholder="Reply…"
-            focusOnMount
-            onSubmit={send}
-            onCancel={() => {
-              setReplying(false);
-            }}
-            actions={
-              <>
-                <Button
-                  variant="plain"
-                  size="sm"
-                  onClick={() => {
-                    setReplying(false);
-                  }}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  variant="tinted"
-                  size="sm"
-                  disabled={!draft.trim() || isUploading(draft)}
-                  onClick={() => void send()}
-                >
-                  Reply
-                </Button>
-              </>
-            }
-          />
-        </ThreadRow>
-      )}
-      {resolved && (
-        <ThreadRow nested first={false} gutter={<ThreadMark icon="check" />} time="" label="Resolved">
-          <ThreadDim>{`Resolved${root.resolvedBy ? ` by ${root.resolvedBy === d.me.name ? 'you' : root.resolvedBy}` : ''}`}</ThreadDim>
-          <ThreadFoot>
-            <Button
-              variant="plain"
-              size="sm"
-              onClick={() => {
-                setOpened(false);
-              }}
-            >
-              Fold
-            </Button>
-            <Button variant="plain" size="sm" onClick={() => void resolve(false)}>
-              Unresolve
-            </Button>
-          </ThreadFoot>
-        </ThreadRow>
-      )}
-    </>
-  );
-}
-
-/** The viewer's reaction `emoji` added, or taken back when it was there. */
-function toggled(list: DocketComment['reactions'], emoji: string, me: string): DocketComment['reactions'] {
-  const at = list.find((r) => r.emoji === emoji);
-  if (!at) return [...list, { emoji, people: [me], mine: true }];
-  const people = at.mine ? at.people.filter((_, i) => i !== at.people.indexOf(me)) : [...at.people, me];
-  return people.length
-    ? list.map((r) => (r.emoji === emoji ? { ...r, people, mine: !at.mine } : r))
-    : list.filter((r) => r.emoji !== emoji);
-}
-
-function OneComment({
-  d,
-  card,
-  c,
-  act,
-  comments,
-  now,
-  nested,
-  onReply,
-  onResolve,
-}: {
-  d: DocketBoard;
-  card: DocketCard;
-  c: DocketComment;
-  act: DocketAct;
-  comments: Comments;
-  now: number;
-  nested?: boolean;
-  onReply?: () => void;
-  onResolve?: () => void;
-}) {
-  const { confirm } = useFeedback();
-  const [editing, setEditing] = useState(false);
-  const [value, setValue] = useState(c.body);
-  const upload = useIssueUpload(d, card);
-  const a = c.author;
-  const mine = a.kind === 'person' && a.email === d.me.email;
-  const name = authorName(d, c);
-  const react = (emoji: string) =>
-    act(
-      'react',
-      { comment: c.id, emoji },
-      {
-        quiet: true,
-        issue: comments.patch(c.id, (x) => ({ ...x, reactions: toggled(x.reactions, emoji, d.me.name) })),
-      },
-    );
-  const save = async () => {
-    if (!value.trim() || value === c.body) {
-      setEditing(false);
-      return;
-    }
-    const r = await act(
-      'edit-comment',
-      { comment: c.id, body: value },
-      { quiet: true, issue: comments.patch(c.id, (x) => ({ ...x, body: value, edited: Date.now() })) },
-    );
-    if (r) setEditing(false);
-  };
-  const remove = async () => {
-    const asked = c.linear ? 'Delete your comment? It is deleted in Linear too.' : 'Delete your comment?';
-    if (!(await confirm(asked, { action: 'Delete', danger: true }))) return;
-    await act('delete-comment', { comment: c.id }, { issue: comments.patch(c.id, (x) => ({ ...x, deleted: true })) });
-  };
-  // an answer from one of the viewer's own agents or companions goes to Linear only when its owner shares it
-  const shareable = a.kind === 'agent' && d.me.agents.includes(a.agent) && !c.linear && !!card.linear.key;
-  const menu: RowAction[] = [
-    ...(onResolve ? [{ label: 'Resolve thread', icon: 'check', onSelect: onResolve }] : []),
-    ...(shareable && !c.deleted
-      ? [{ label: 'Share to Linear', icon: 'send', onSelect: () => void act('share-comment', { comment: c.id }) }]
-      : []),
-    ...(mine && !c.deleted
-      ? [
-          {
-            label: 'Edit',
-            icon: 'edit',
-            onSelect: () => {
-              setValue(c.body);
-              setEditing(true);
-            },
-          },
-          { label: 'Delete', icon: 'trash', danger: true, onSelect: () => void remove() },
-        ]
-      : []),
-  ];
-  return (
-    <ThreadRow
-      card
-      anchor={`comment-${c.id}`}
-      nested={nested}
-      gutter={face(d, c)}
-      head={
-        <>
-          <ThreadName>{name}</ThreadName>
-          {a.kind === 'agent' && a.companion && <ThreadTag>Companion</ThreadTag>}
-          {a.kind === 'linear' && <ThreadTag>Linear</ThreadTag>}
-          {c.edited > 0 && !c.deleted && <ThreadDim>edited</ThreadDim>}
-          {card.linear.key && !c.linear && a.kind !== 'linear' && <ThreadDim>Only in Docket</ThreadDim>}
-        </>
-      }
-      time={ago(c.created, now)}
-      label={`Comment by ${name}`}
-    >
-      {c.deleted ? (
-        <ThreadGone>This comment was deleted.</ThreadGone>
-      ) : editing ? (
-        <Editor
-          d={d}
-          value={value}
-          onChange={setValue}
-          upload={upload}
-          label="Edit the comment"
-          focusOnMount
-          onSubmit={save}
-          onCancel={() => {
-            setEditing(false);
-          }}
-          actions={
-            <>
-              <Button
-                variant="plain"
-                size="sm"
-                onClick={() => {
-                  setEditing(false);
-                }}
-              >
-                Cancel
-              </Button>
-              <Button variant="tinted" size="sm" onClick={() => void save()}>
-                Save
-              </Button>
-            </>
-          }
-        />
-      ) : (
-        <Markdown text={c.body} board={d.board.id} compact />
-      )}
-      {!c.deleted && !editing && (
-        <ThreadFoot>
-          {c.reactions.map((r) => (
-            <ThreadReaction
-              key={r.emoji}
-              emoji={r.emoji}
-              people={r.people}
-              mine={r.mine}
-              onPress={() => void react(r.emoji)}
-            />
-          ))}
-          <RowMenu
-            label="Add a reaction"
-            icon="smile"
-            actions={d.reactions.map((emoji) => ({ label: emoji, onSelect: () => void react(emoji) }))}
-          />
-          {onReply && (
-            <Button variant="plain" size="sm" onClick={onReply}>
-              Reply
-            </Button>
-          )}
-          {menu.length > 0 && <RowMenu label={`More for the comment by ${name}`} actions={menu} />}
-        </ThreadFoot>
-      )}
-    </ThreadRow>
   );
 }

@@ -211,6 +211,34 @@ test('comment and @mention: the teammate gets it on Docket @one-theme', async ({
   expect(errors).toEqual([]);
 });
 
+test('a comment’s ··· menu by keyboard: react and resolve; its link opens the resolved thread @one-theme', async ({
+  page,
+}) => {
+  const errors = await fresh(page);
+  await open(page, undefined, '/docket/ENG-1');
+  const main = page.getByRole('main');
+  const mine = main.getByRole('article', { name: 'Comment by You' });
+  const menu = mine.getByRole('button', { name: /^More for the comment/ });
+  await menu.press('Enter');
+  await expect(menuItem(page, 'React 👍')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(mine.getByRole('button', { name: 'Add a reaction' })).toBeVisible();
+  const anchor = await mine.evaluate((el) => el.closest('[id^="comment-"]')?.id ?? el.id);
+  await menu.press('Enter');
+  await expect(menuItem(page, 'React 👍')).toBeFocused();
+  await menuItem(page, 'Resolve thread').focus();
+  await page.keyboard.press('Enter');
+  await expect(main.getByRole('button', { name: 'Show the thread' })).toBeVisible();
+  await expect(mine).toHaveCount(0);
+  await page.goto('/docket/ENG-2');
+  await page.goto(`/docket/ENG-1#${anchor}`);
+  await expect(mine).toBeInViewport();
+  await main.getByRole('button', { name: 'Unresolve' }).click();
+  await expect(main.getByRole('button', { name: 'Fold' })).toHaveCount(0);
+  await expect(mine).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test('decide a plan on its issue; a merge OK can be taken back within its 6 s @one-theme', async ({ page }) => {
   await fresh(page);
   await open(page, undefined, '/docket/ENG-4');
@@ -743,6 +771,11 @@ for (const phone of [false, true]) {
       for (const width of phone ? [390, 320] : [1440]) {
         await page.setViewportSize({ width, height: phone ? 844 : 900 });
         await open(page, undefined, `/docket/${issue}`);
+        // a phone keeps the run's lines behind Details; what waits on the owner is open in the card above
+        const run = page.getByRole('main').getByRole('region', { name: "The agent's run" });
+        await expect(run).toBeVisible();
+        const details = run.getByRole('button', { name: 'Details', exact: true });
+        if (phone && (await details.isVisible())) await details.click();
         await expect(page.getByRole('main').getByText(said).first()).toBeVisible();
         if (shots) await page.screenshot({ path: `${shots}/${name}-${width}-${theme}.png`, fullPage: true });
       }
@@ -967,6 +1000,110 @@ for (const width of [390, 320])
   });
 
 const bottom = (box: { y: number; height: number } | null) => (box ? box.y + box.height : 0);
+
+const scrolled = (page: Page) => page.evaluate(() => Math.round(window.scrollY));
+const visibleFoot = (page: Page) =>
+  page.evaluate(() => Math.round((window.visualViewport?.offsetTop ?? 0) + (window.visualViewport?.height ?? 0)));
+
+for (const width of [390, 320])
+  test(`a phone at ${width}: focusing the composer, the keyboard up and down never scroll the page @phone @webkit @keyboard`, async ({
+    page,
+  }, info) => {
+    test.skip(!isPhone(info));
+
+    const errors = await fresh(page);
+    await fakeKeyboard(page, { scrolls: true });
+    await page.setViewportSize({ width, height: 700 });
+    await open(page, undefined, '/docket/ENG-1');
+    const composer = page.getByRole('region', { name: 'Comment on the issue' });
+    await expect(composer).toBeVisible();
+    await expect(page.getByRole('main').getByRole('article', { name: 'Comment by You' })).toBeVisible();
+    await page.evaluate(() => {
+      window.scrollTo(0, 60);
+    });
+    const was = await scrolled(page);
+    await composer.getByRole('textbox', { name: 'Comment' }).tap();
+    await keyboard(page, 300);
+    await expect(composer.getByRole('toolbar', { name: 'Formatting' })).toBeVisible();
+    await expect.poll(async () => Math.round(bottom(await composer.boundingBox()))).toBe(await visibleFoot(page));
+    expect(await scrolled(page)).toBe(was);
+    if (shots) await page.screenshot({ path: `${shots}/issue-commenting-${width}-${info.project.name}.png` });
+    await keyboard(page, 0);
+    await composer.getByRole('textbox', { name: 'Comment' }).blur();
+    await expect.poll(async () => Math.round(bottom(await composer.boundingBox()))).toBe(700);
+    expect(await scrolled(page)).toBe(was);
+    expect(errors).toEqual([]);
+  });
+
+for (const width of [390, 320])
+  test(`a phone at ${width}: Reply and Edit use the pinned composer, the draft comes back, nothing is hidden or sideways @phone @webkit @keyboard`, async ({
+    page,
+  }, info) => {
+    test.skip(!isPhone(info));
+
+    const errors = await fresh(page);
+    await fakeKeyboard(page, { scrolls: true });
+    await page.setViewportSize({ width, height: 700 });
+    await open(page, undefined, '/docket/ENG-1');
+    const main = page.getByRole('main');
+    const composer = page.getByRole('region', { name: 'Comment on the issue' });
+    const mine = main.getByRole('article', { name: 'Comment by You' });
+    await expect(mine).toBeVisible();
+    await composer.getByRole('textbox', { name: 'Comment' }).fill('Half a thought');
+    await composer.getByRole('textbox', { name: 'Comment' }).blur();
+
+    // Reply, from the thread's foot: one composer, the thread marked and just above it
+    await main.getByRole('button', { name: 'Reply…' }).first().tap();
+    const reply = composer.getByRole('textbox', { name: 'Reply' });
+    await expect(reply).toBeFocused();
+    await keyboard(page, 300);
+    await expect(composer.getByText('Replying to Sara')).toBeVisible();
+    await expect(main.getByRole('textbox')).toHaveCount(0);
+    const thread = main.locator('[data-marked]');
+    await expect(thread).toBeVisible();
+    await expect
+      .poll(async () => bottom(await thread.boundingBox()) - ((await composer.boundingBox())?.y ?? 0))
+      .toBeLessThanOrEqual(1);
+    if (shots) await page.screenshot({ path: `${shots}/issue-replying-${width}-${info.project.name}.png` });
+    await composer.getByRole('button', { name: 'Cancel' }).tap();
+    await expect(composer.getByRole('textbox', { name: 'Comment' })).toHaveValue('Half a thought');
+    await expect(composer.getByRole('textbox', { name: 'Comment' })).toBeFocused();
+    await expect(thread).toHaveCount(0);
+
+    // Edit, from the ··· menu: the same composer, with the comment's words
+    await keyboard(page, 0);
+    await composer.getByRole('textbox', { name: 'Comment' }).blur();
+    await mine.getByRole('button', { name: /^More for the comment/ }).tap();
+    await menuItem(page, 'Edit').tap();
+    const edit = composer.getByRole('textbox', { name: 'Edit the comment' });
+    await expect(edit).toBeFocused();
+    await expect(edit).toHaveValue(/^Yes, for one release\./);
+    await keyboard(page, 300);
+    await expect(composer.getByText('Editing your comment')).toBeVisible();
+    await expect(main.getByRole('textbox')).toHaveCount(0);
+    await expect
+      .poll(async () => bottom(await mine.boundingBox()) - ((await composer.boundingBox())?.y ?? 0))
+      .toBeLessThanOrEqual(1);
+    await expect.poll(async () => ((await mine.boundingBox())?.y ?? -1) >= 0).toBe(true);
+    if (shots) await page.screenshot({ path: `${shots}/issue-editing-${width}-${info.project.name}.png` });
+    await edit.fill('Yes, for two releases. @sara can you check Safari on iOS?');
+    await composer.getByRole('button', { name: 'Save' }).tap();
+    await expect(mine).toContainText('for two releases');
+    await expect(composer.getByRole('textbox', { name: 'Comment' })).toHaveValue('Half a thought');
+    await expect(composer.getByRole('textbox', { name: 'Comment' })).toBeFocused();
+
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await keyboard(page, 0);
+    await composer.getByRole('textbox', { name: 'Comment' }).blur();
+    await page.evaluate(() => {
+      window.scrollTo(0, document.documentElement.scrollHeight);
+    });
+    const last = main.getByRole('button', { name: 'Reply…' }).last();
+    await expect
+      .poll(async () => bottom(await last.boundingBox()) - ((await composer.boundingBox())?.y ?? 0))
+      .toBeLessThanOrEqual(0);
+    expect(errors).toEqual([]);
+  });
 
 for (const width of [390, 320])
   test(`a phone at ${width}: the Status sheet shows no shortcut keys, and reaches the screen's foot though iOS still reports a keyboard that is gone @phone @keyboard`, async ({

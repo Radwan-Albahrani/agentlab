@@ -16,7 +16,7 @@ const styles = stylex.create({
     gap: { default: space.xxxl, [media.desktop]: space.huge },
     minWidth: 0,
   },
-  main: { display: 'grid', gap: { default: space.xxxl, [media.desktop]: space.xxl }, minWidth: 0 },
+  main: { display: 'grid', gap: { default: space.xl, [media.desktop]: space.xxl }, minWidth: 0 },
   rail: {
     position: 'sticky',
     top: 72,
@@ -55,6 +55,20 @@ const styles = stylex.create({
     overflowWrap: 'anywhere',
   },
   titleText: { marginInline: 0, paddingInline: 0, borderWidth: 0 },
+  titleButton: {
+    appearance: 'none',
+    display: 'block',
+    width: '100%',
+    padding: 0,
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    color: 'inherit',
+    font: 'inherit',
+    letterSpacing: 'inherit',
+    textAlign: 'start',
+    cursor: 'text',
+    outline: { default: 'none', ':focus-visible': `2px solid ${colors.focus}` },
+  },
   section: { display: 'grid', gap: space.md, minWidth: 0 },
   sectionHead: { display: 'flex', alignItems: 'center', gap: space.md, minHeight: size.touch, minWidth: 0 },
   sectionTitle: {
@@ -144,14 +158,31 @@ export function IssueHead({ children }: { children: ReactNode }) {
   return <div {...stylex.props(styles.head)}>{children}</div>;
 }
 
-/** The title as the page's heading, edited in place: saved when it loses focus or on Enter. A viewer's only reads. */
-export function IssueTitle({ title, onSave }: { title: string; onSave?: (title: string) => unknown }) {
+/** The title as the page's heading, edited in place: saved when it loses focus or on Enter. `onOpen`: a tap opens it
+ * elsewhere (a phone's sheet). A viewer's only reads. */
+export function IssueTitle({
+  title,
+  onSave,
+  onOpen,
+}: {
+  title: string;
+  onSave?: (title: string) => unknown;
+  onOpen?: () => void;
+}) {
   const [value, setValue] = useState(title);
   const [was, setWas] = useState(title);
   if (title !== was) {
     setWas(title);
     setValue(title);
   }
+  if (onOpen)
+    return (
+      <h2 {...stylex.props(styles.title, styles.titleText)}>
+        <button type="button" onClick={onOpen} title="Edit the title" {...stylex.props(styles.titleButton)}>
+          {title}
+        </button>
+      </h2>
+    );
   if (!onSave) return <h2 {...stylex.props(styles.title, styles.titleText)}>{title}</h2>;
   const save = () => {
     const next = value.trim();

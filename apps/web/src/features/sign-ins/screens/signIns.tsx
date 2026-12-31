@@ -135,7 +135,7 @@ export function FlowRow({
               <MenuContent align="end">
                 <MenuGroup>
                   <MenuItem
-                    onClick={() => {
+                    onSelect={() => {
                       start();
                     }}
                   >
@@ -143,7 +143,7 @@ export function FlowRow({
                     With a code
                   </MenuItem>
                   <MenuItem
-                    onClick={() => {
+                    onSelect={() => {
                       start('browser');
                     }}
                   >

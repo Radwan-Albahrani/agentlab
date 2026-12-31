@@ -77,6 +77,11 @@ describe('mentions', () => {
     expect(handlesIn('mail me at me@example.com or see src/@types and x@y')).toEqual([]);
   });
 
+  test('a package name is no mention, a slash after a handle that is no package is', () => {
+    expect(handlesIn('run npm i @types/node and @acme/api-client')).toEqual([]);
+    expect(handlesIn('@sam / @alex, then @noah/ and (@maya)')).toEqual(['sam', 'alex', 'noah', 'maya']);
+  });
+
   test('as the Python board read them: any script’s letters are word characters, a trailing dash stays', () => {
     expect(handlesIn('é@idris')).toEqual([]);
     expect(handlesIn('@sára hello')).toEqual(['sára']);

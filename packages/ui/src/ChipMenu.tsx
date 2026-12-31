@@ -11,6 +11,7 @@ import {
 } from 'liquid-glass-ui-sdk';
 import { colors } from 'liquid-glass-ui-sdk/tokens.stylex';
 import type { ComponentProps, ReactNode } from 'react';
+import { MenuActions, type RowAction } from './RowMenu';
 
 // A property of something being made, as a chip that opens its choices: Status, Priority, Board. The chip names the
 // pick, so the form reads as a sentence of chips.
@@ -55,6 +56,20 @@ export function ChipMenu<V extends string>({
             </MenuRadioItem>
           ))}
         </MenuRadioGroup>
+      </MenuContent>
+    </Menu>
+  );
+}
+
+/** A row's last chip, "+": what can still be added. */
+export function AddChip({ label, actions }: { label: string; actions: RowAction[] }) {
+  return (
+    <Menu>
+      <MenuTrigger variant="gray" size="sm" aria-label={label} {...stylex.props(chip.snap)}>
+        <Icon name="plus" />
+      </MenuTrigger>
+      <MenuContent align="start">
+        <MenuActions actions={actions} />
       </MenuContent>
     </Menu>
   );

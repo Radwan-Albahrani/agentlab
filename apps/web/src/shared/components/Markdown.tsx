@@ -1,11 +1,12 @@
 import * as stylex from '@stylexjs/stylex';
 import { colors, font, media, radius, space, type } from 'liquid-glass-ui-sdk/tokens.stylex';
 import { createContext, Fragment, useContext, type ReactNode } from 'react';
-import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
+import ReactMarkdown, { defaultUrlTransform, type Components, type Options } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import { shownFileUrl } from '@agentlab/core/docket-rules';
 import { CODE, emojify, fromSlack, isDocketFile, taskIndexAt, tidy } from '@/shared/utils/markdown';
+import { remarkMentions, type Mentions } from '@/shared/utils/mentions';
 
 // Text as it was written to look: Markdown for what the hub and agents write, and Slack's own markup for what goes
 // out to Slack, drawn the way Slack draws it with every word kept.
@@ -16,6 +17,16 @@ const styles = stylex.create({
   // underlined: a link inside text is told apart by more than its colour
   a: { color: colors.accent, textDecoration: 'underline', textUnderlineOffset: 2 },
   strong: { fontWeight: 700 },
+  // a pill that wraps with its line
+  mention: {
+    paddingInline: space.xs,
+    borderRadius: radius.xs,
+    backgroundColor: colors.accentSoft,
+    color: colors.accent,
+    fontWeight: 600,
+    boxDecorationBreak: 'clone',
+  },
+  mentionMe: { backgroundColor: colors.accentFill, color: colors.onAccent },
   code: {
     fontFamily: font.mono,
     fontSize: '0.88em',
@@ -150,6 +161,16 @@ const components: Components = {
     </a>
   ),
   strong: ({ children }) => <strong {...stylex.props(styles.strong)}>{children}</strong>,
+  span: ({ children, node }) => {
+    const who = node?.properties.dataMention;
+    return who ? (
+      <span data-mention={who} {...stylex.props(styles.mention, who === 'me' && styles.mentionMe)}>
+        {children}
+      </span>
+    ) : (
+      <span>{children}</span>
+    );
+  },
   code: ({ children, className }) =>
     className ? <code>{children}</code> : <code {...stylex.props(styles.code)}>{children}</code>,
   pre: ({ children }) => <Pre>{children}</Pre>,
@@ -192,7 +213,7 @@ const inlineComponents: Components = { ...components, p: ({ children }) => child
 /** Markdown (tables, lists, code, links, :emoji:), line breaks as written, never raw HTML. `slack`: written in
  * Slack's markup and read as Markdown first. `inline`: a line inside a sentence. `onToggleTask`: a task list's boxes
  * can be ticked, each by its place among the text's tasks. `board`: a Docket board's text, whose Linear uploads load
- * through Docket. */
+ * through Docket. `mentions`: the handles shown as pills. */
 export function Markdown({
   text,
   slack,
@@ -200,7 +221,9 @@ export function Markdown({
   onToggleTask,
   board,
   compact,
+  mentions,
 }: {
+  mentions?: Mentions | undefined;
   text: string;
   slack?: boolean;
   inline?: boolean;
@@ -210,10 +233,12 @@ export function Markdown({
   board?: string;
 }) {
   const shown = tidy(slack ? fromSlack(text) : text);
+  const plugins: NonNullable<Options['remarkPlugins']> = [remarkGfm, remarkBreaks];
+  if (mentions) plugins.push([remarkMentions, mentions]);
   const body = (
     <TaskToggle.Provider value={onToggleTask ? { source: shown, toggle: onToggleTask } : null}>
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkBreaks]}
+        remarkPlugins={plugins}
         components={inline ? inlineComponents : components}
         urlTransform={board ? (url) => shownFileUrl(board, defaultUrlTransform(url)) : defaultUrlTransform}
       >

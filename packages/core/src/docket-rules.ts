@@ -24,6 +24,32 @@ export function handleOf(text: string): string {
   return text.trim().replace(/^@+/, '').toLowerCase();
 }
 
+// A word character as Python's re has it (any script's letters and digits), so é@x is no mention and @sára is whole;
+// a slash and a word after it make a package name (@types/node).
+const MENTION =
+  /(?<![\p{L}\p{M}\p{N}_@/.])@([A-Za-z][\p{L}\p{M}\p{N}_.-]{0,40})(?![\p{L}\p{M}\p{N}_.-]*\/[\p{L}\p{N}])/gu;
+
+export interface MentionSpan {
+  start: number; // of the @
+  end: number;
+  handle: string; // lowercased
+}
+
+/** Where a text mentions someone, in order (a sentence's full stop is not part of a handle). */
+export function mentionSpans(text: string): MentionSpan[] {
+  const spans: MentionSpan[] = [];
+  for (const m of text.matchAll(MENTION)) {
+    const word = (m[1] ?? '').replace(/\.+$/, '');
+    if (word) spans.push({ start: m.index, end: m.index + 1 + word.length, handle: word.toLowerCase() });
+  }
+  return spans;
+}
+
+/** The handles a text mentions, each once, in order. */
+export function handlesIn(text: string): string[] {
+  return [...new Set(mentionSpans(text).map((s) => s.handle))];
+}
+
 /** An address's name before the @, lowercase and cleaned to handle characters (maybe empty). */
 export function localHandle(email: string): string {
   return (email.split('@')[0] ?? '').toLowerCase().replace(/[^a-z0-9_-]/g, '');
