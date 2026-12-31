@@ -18,18 +18,33 @@ describe('what a changed screen refetches', () => {
   });
 });
 
+let stop: (() => void) | undefined;
+afterEach(() => {
+  stop?.();
+  stop = undefined;
+});
+
 test('the first time the change stream opens, what the page opened with is read once behind it', () => {
   const opened: (() => void)[] = [];
+  const closed = vi.fn<() => void>();
   class Stream {
     addEventListener(kind: string, act: () => void) {
       if (kind === 'open') opened.push(act);
     }
+    close() {
+      closed();
+    }
   }
   vi.stubGlobal('EventSource', Stream);
   const read = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve());
-  const client = { getQueryCache: () => ({ subscribe: () => undefined }), invalidateQueries: read };
-  startLive(client as unknown as Parameters<typeof startLive>[0]);
+  const client = { getQueryCache: () => ({ subscribe: () => () => undefined }), invalidateQueries: read };
+  stop = startLive(client as unknown as Parameters<typeof startLive>[0]);
   opened[0]?.();
   opened[0]?.(); // the browser reconnected
   expect(read.mock.calls).toEqual([[{ type: 'active' }, { cancelRefetch: false }]]);
+  stop();
+  stop = undefined;
+  expect(closed).toHaveBeenCalledTimes(1);
+  document.dispatchEvent(new Event('visibilitychange')); // stopped, it no longer listens
+  expect(opened).toHaveLength(1);
 });

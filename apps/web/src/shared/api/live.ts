@@ -33,16 +33,17 @@ export function keysFor(changed: string): unknown[][] {
 }
 
 /** Listens to /api/events while the tab is visible and refetches only what changed; a hidden tab closes the stream
- * (and its polling pauses), and coming back refetches what is shown. Without the stream the queries poll. */
-export function startLive(qc: QueryClient) {
+ * (and its polling pauses), and coming back refetches what is shown. Without the stream the queries poll. Returns what
+ * stops it. */
+export function startLive(qc: QueryClient): () => void {
   // the installed app's icon counts what needs you, the menu's one number
-  qc.getQueryCache().subscribe((e) => {
+  const unsubscribe = qc.getQueryCache().subscribe((e) => {
     const q = e.query as { queryKey: readonly unknown[]; state: { data?: { attention?: number } } };
     const n = q.queryKey[0] === 'nav' ? q.state.data?.attention : undefined;
     if (n === undefined || !('setAppBadge' in navigator)) return;
     void (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => undefined);
   });
-  if (typeof EventSource === 'undefined') return;
+  if (typeof EventSource === 'undefined') return unsubscribe;
   let source: EventSource | null = null;
   let first = true;
   const connect = () => {
@@ -63,16 +64,23 @@ export function startLive(qc: QueryClient) {
       for (const key of changed.flatMap(keysFor)) void qc.invalidateQueries({ queryKey: key });
     });
   };
+  const disconnect = () => {
+    source?.close();
+    source = null;
+    open = false;
+  };
   const visible = () => {
-    if (document.visibilityState === 'hidden') {
-      source?.close();
-      source = null;
-      open = false;
-    } else if (!source) {
+    if (document.visibilityState === 'hidden') disconnect();
+    else if (!source) {
       connect();
       void qc.invalidateQueries({ type: 'active' });
     }
   };
   document.addEventListener('visibilitychange', visible);
   if (document.visibilityState !== 'hidden') connect();
+  return () => {
+    document.removeEventListener('visibilitychange', visible);
+    unsubscribe();
+    disconnect();
+  };
 }
