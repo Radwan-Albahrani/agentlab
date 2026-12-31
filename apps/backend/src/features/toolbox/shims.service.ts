@@ -3,6 +3,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, statSync, watch, type
 import { dirname, join } from 'node:path';
 import { mkdir, symlink, unlink } from '@agentlab/platform/files/fs';
 import { logger } from '@agentlab/platform/log';
+import { LearnedNames } from '@agentlab/platform/requests/spool';
 import { Context, Effect, Layer, type Scope } from 'effect';
 import { ToolboxFailed } from './errors.ts';
 import { failed } from './utils/failed.ts';
@@ -28,8 +29,8 @@ export class ToolboxShimsService extends Context.Service<
     return Effect.sync(() => {
       const o = options ?? defaults();
 
-      const installed = (tool: string): boolean =>
-        o.toolDirs.some((d) => {
+      const installed = (tool: string, dirs: readonly string[]): boolean =>
+        dirs.some((d) => {
           try {
             const stat = statSync(join(d, tool));
             return stat.isFile() && (stat.mode & 0o111) !== 0;
@@ -82,12 +83,32 @@ export class ToolboxShimsService extends Context.Service<
         }
       };
 
+      const learned = (): string[] => {
+        try {
+          return LearnedNames.parse(JSON.parse(readFileSync(o.learned, 'utf8'))).filter((n) => !OWN.has(n));
+        } catch {
+          return []; // nothing learned
+        }
+      };
+
+      // a program may bring its own folder: ~/bin, ~/.tool/bin
+      const ownBins = (): string[] => {
+        try {
+          const dotted = readdirSync(o.home).filter((n) => n.startsWith('.'));
+          return [join(o.home, 'bin'), ...dotted.map((n) => join(o.home, n, 'bin'))];
+        } catch {
+          return [];
+        }
+      };
+
       const sync = (heavy: ReadonlySet<string>) =>
         Effect.gen(function* syncing() {
-          const tools = new Set([...heavy, ...listed()]);
+          const found = new Set(learned());
+          const tools = new Set([...heavy, ...listed(), ...found]);
+          const wider = found.size ? [...o.toolDirs, ...ownBins()] : o.toolDirs;
           for (const tool of tools) {
             const link = join(o.shims, tool);
-            if (installed(tool)) {
+            if (installed(tool, found.has(tool) ? wider : o.toolDirs)) {
               if (!isLink(link)) yield* symlink(LINK, link);
             } else if (exists(link)) {
               yield* unlink(link);
@@ -134,7 +155,7 @@ export class ToolboxShimsService extends Context.Service<
             Effect.gen(function* round() {
               const changed = yield* watching; // watching before the sync, so no change is missed
               yield* sync(tools);
-              yield* changed;
+              yield* Effect.raceFirst(changed, Effect.sleep(o.lookMs));
             }),
           ).pipe(Effect.andThen(Effect.sleep(o.settleMs))),
         );

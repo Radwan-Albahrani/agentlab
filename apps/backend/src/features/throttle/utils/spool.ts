@@ -181,6 +181,10 @@ export function hold(dir: SpoolDir, job: ThrottleJob): void {
   else if (dir.exists(name)) dir.remove(name);
 }
 
+export function publishLearned(dir: SpoolDir, names: readonly string[]): void {
+  if (names.length || dir.exists(spoolFiles.learned)) writeIfChanged(dir, spoolFiles.learned, names);
+}
+
 export function publishStatus(dir: SpoolDir, agentJobs: readonly ThrottleJob[]): void {
   const ordered = [...agentJobs].sort((a, b) => a.created - b.created);
   writeIfChanged(dir, spoolFiles.status, {

@@ -23,6 +23,8 @@ const usage = (cgroup: string): MemoryUse =>
 interface Facts {
   readonly pool: Effect.Effect<MemoryUse>;
   readonly agent: (agent: string, homes: ReadonlyMap<string, string>) => Effect.Effect<MemoryUse | undefined>;
+  // each running agent's cgroup folder
+  readonly scopes: (homes: ReadonlyMap<string, string>) => Effect.Effect<ReadonlyMap<string, string>>;
   // the cores the agent's container kept busy lately; each call is one more sample
   readonly agentCores: (agent: string, homes: ReadonlyMap<string, string>) => Effect.Effect<number | undefined>;
   readonly memoryPressure: Effect.Effect<number>;
@@ -84,6 +86,7 @@ export class ThrottleFactsService extends Context.Service<ThrottleFactsService, 
       });
 
     return {
+      scopes: current,
       pool: Effect.sync(() => usage(POOL_CGROUP)),
       agent: (agent, homes) =>
         Effect.gen(function* measuring() {

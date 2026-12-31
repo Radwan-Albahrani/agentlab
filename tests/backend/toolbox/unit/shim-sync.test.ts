@@ -14,6 +14,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect } from 'effect';
+import { SPOOL_DIR } from '@agentlab/platform/requests/spool';
 import { ToolboxShimsService } from '#backend/src/features/toolbox/shims.service.ts';
 import type { Options } from '#backend/src/features/toolbox/utils/shims.ts';
 
@@ -30,7 +31,10 @@ beforeEach(() => {
     shim: SHIM,
     toolDirs: [join(dir, 'bin'), join(dir, 'later', 'bin')],
     buildTools: join(dir, 'builds', 'tools'),
+    learned: join(dir, 'learned.json'),
+    home: join(dir, 'home'),
     settleMs: 0,
+    lookMs: 60_000,
   };
   mkdirSync(o.shims);
   mkdirSync(join(dir, 'bin'));
@@ -89,6 +93,46 @@ test('a tool installed later, even in a folder that did not exist yet, is notice
   );
   Effect.runSync(shims().sync(new Set(['bun'])));
   expect(readdirSync(o.shims)).toEqual(['bun']);
+});
+
+test('a learned program is shimmed, also from a folder of its own, and loses its shim once forgotten', () => {
+  tool('gizmo', join(o.home, '.gizmo', 'bin'));
+  writeFileSync(o.learned, '["gizmo","nowhere","git"]');
+  Effect.runSync(shims().sync(new Set()));
+  expect(readdirSync(o.shims)).toEqual(['gizmo']);
+  writeFileSync(o.learned, '[]');
+  Effect.runSync(shims().sync(new Set()));
+  expect(readdirSync(o.shims)).toEqual([]);
+});
+
+// The shim as it runs, with a fake queue: what it printed says whether the call was queued.
+function call(args: string[], inside = false): string {
+  const home = join(dir, 'home');
+  const spool = join(home, SPOOL_DIR);
+  mkdirSync(spool, { recursive: true });
+  writeFileSync(join(spool, 'learned.json'), '["gizmo"]');
+  tool('gizmo');
+  writeFileSync(join(dir, 'bin', 'gizmo'), '#!/bin/sh\necho ran\n');
+  const queue = join(dir, 'agent-throttle-run');
+  writeFileSync(queue, '#!/bin/sh\necho queued\n');
+  chmodSync(queue, 0o755);
+  const shim = join(dir, 'gizmo');
+  writeFileSync(shim, readFileSync(SHIM, 'utf8').replace('/usr/local/bin/agent-throttle-run', queue));
+  chmodSync(shim, 0o755);
+  // an admitted job above leaves pid-<leader> in the spool
+  if (inside) writeFileSync(join(spool, `pid-${String(process.pid)}`), '');
+  const env = { HOME: home, PATH: `${join(dir, 'bin')}:/usr/bin:/bin`, AGENTLAB_BUILD_GATE: join(dir, 'none') };
+  return Bun.spawnSync([shim, ...args], { env })
+    .stdout.toString()
+    .trim();
+}
+
+test("a learned program queues, its light calls pass, and one inside an admitted job isn't queued again", () => {
+  expect(call(['check'])).toBe('queued');
+  expect(call([])).toBe('queued');
+  for (const light of [['--help'], ['--version'], ['-V'], ['version'], ['check', '--watch'], ['--watch=all'], ['lsp']])
+    expect(call(light)).toBe('ran');
+  expect(call(['check'], true)).toBe('ran');
 });
 
 // The shim stays a shell script; its classification must stay exactly as recorded ("heavy|light <command>").

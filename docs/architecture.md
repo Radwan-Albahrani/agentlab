@@ -2243,6 +2243,16 @@ an update) can take the host's other services down with it. Every safeguard belo
   shares what was measured, and runs of single test files share one entry. A light job (little memory, or most of its
   last runs ended within 15 seconds) passes the processor, cores, disk-pressure and gap rules, and nobody gives way to
   an open dev server that sits idle.
+- **Heavy programs are learned.** The shim queues a fixed list of tools (its `TOOLS` line) and whatever the broker
+  learned is heavy in that agent: a program the memory guard had to end there (`memguard.jsonl`: the program's name,
+  never a shell, an interpreter or an agent's own). The broker keeps them per agent in `<data>/hub/throttle/learned.json`
+  and publishes each agent's names into its spool; `agent-shim-sync` links a shim for each one installed, also in
+  `~/bin` or `~/.<tool>/bin`. Every call queues, by the program's learned peak until that command is measured, except
+  `--help`, `--version`, watch modes and plainly light subcommands (`login`, `status`, `list`, `lsp`, `serve`, `dev`,
+  …); a call inside an admitted job passes. One with no kill or heavy run for 14 days is forgotten. There is no page for
+  the list: the owner keeps one out for good by setting `"off": true` on it in `learned.json`. Not covered: a call by
+  full path (`/path/to/program`, which never looks at `PATH`), a program installed only inside a project, and one a
+  runtime runs as a script (`node tool.js`).
 - A review's waiting jobs go ahead of other chats' (in every agent) until one of those has waited 2 minutes, when it
   takes its turn among them. Processor and disk pressure and the cores rule hold a review's job only while another
   review's job runs, so at most one starts past the limits for what other chats cause.
