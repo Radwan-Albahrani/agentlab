@@ -37,7 +37,8 @@ import { activity, NO_CHATS } from './db/activity.ts';
 import { chatRecord, chatsChange, readChats, routing, type ChatsRead } from './db/snapshot.ts';
 import { retentionChats, type T3Chat } from './db/retention.ts';
 import { chatStates, groupAmong, type ChatGroup, type ChatState } from './db/states.ts';
-import { settled, SETTLED_BY, stops, type Stop } from './db/stopped.ts';
+import { settled, RECENT_MS, SETTLED_BY, stops, type Stop } from './db/stopped.ts';
+import { stuckSetups, type StuckSetup } from './db/setups.ts';
 import { landed, readTurn, startedWith } from './db/turns.ts';
 import { watch } from './db/watch.ts';
 import { busy, chatAndWorkers, chatWorktrees, inflight, sessions, worktrees, type Sessions } from './db/worktrees.ts';
@@ -166,6 +167,8 @@ export interface T3Client extends T3Reads {
   // drops the worktrees of the chat and the chats it started, keeping nothing: what it did
   release(thread: string): Effect.Effect<string, T3Unreachable | T3Refused | WorktreeNotRemoved>;
   limited: Effect.Effect<Stop[], T3Unreachable>; // the chats stopped by what clears by itself
+  stuckSetups: Effect.Effect<StuckSetup[], T3Unreachable>; // the chats a passing worktree setup failure left stuck
+  retrySetup(thread: string, run: string): Effect.Effect<void, T3Unreachable | T3Refused>; // T3's own Retry
   // why each stopped run needs no nudge
   settledRuns(runs: readonly string[]): Effect.Effect<Record<string, string>, T3Unreachable>;
   pending(thread: string): Effect.Effect<Pending[], T3Unreachable>;
@@ -404,8 +407,12 @@ export function client(c: Config): T3Client {
       return found || (yield* startNew(s, `${s.prompt}\n\n${marker}`));
     });
 
+  const retrySetup = (thread: string, run: string) =>
+    command('retry a worktree setup', { type: 'prepared-run.retry', threadId: thread, runId: run });
+
   // a queued message T3 holds (after a stop, a restart or a failure) never starts by itself: the one just sent is
-  // started. A refusal (a usage limit) leaves it held, told in the log: the send itself was taken.
+  // started, or the chat's failed setup retried. A refusal (a usage limit) leaves it held, told in the log: the send
+  // itself was taken.
   const unhold = (thread: string, sent: { run?: string; message?: string }) =>
     Effect.ignore(
       op(
@@ -413,7 +420,11 @@ export function client(c: Config): T3Client {
         { chat: thread },
         Effect.gen(function* unhold() {
           const run = yield* ifDb('its held runs', (db) => startable(db, thread, sent), '');
-          if (run) yield* command('start a held message', { type: 'queued-run.start', threadId: thread, runId: run });
+          if (!run) return;
+          // T3 starts nothing while the setup has not worked, and starts its run itself once it does
+          const [stuck] = yield* ifDb('its setup', (db) => stuckSetups(db, Date.now(), RECENT_MS, [thread]), []);
+          if (stuck) yield* retrySetup(thread, stuck.run);
+          else yield* command('start a held message', { type: 'queued-run.start', threadId: thread, runId: run });
         }),
         'onError',
       ),
@@ -618,6 +629,13 @@ export function client(c: Config): T3Client {
       ifDb('the limited chats', (db) => stops(db, Date.now()), []),
       'onError',
     ),
+    stuckSetups: op(
+      'stuck-setups',
+      {},
+      ifDb('the failed setups', (db) => stuckSetups(db, Date.now(), RECENT_MS), []),
+      'onError',
+    ),
+    retrySetup: (thread, run) => op('retry-setup', { chat: thread }, Effect.asVoid(retrySetup(thread, run))),
     settledRuns: (runs) =>
       op(
         'settled-runs',

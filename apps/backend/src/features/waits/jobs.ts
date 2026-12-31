@@ -10,7 +10,8 @@ import { Runner } from '@/core/runner.ts';
 import { every } from '@/core/utils/loop.ts';
 import { NudgeRefused } from './errors.ts';
 import { WaitsRepository } from './repository.ts';
-import { DROPPED, WaitsService, type Outcome, type ResumeData } from './service.ts';
+import { DROPPED, SETUP_IT, WaitsService, type Outcome, type ResumeData } from './service.ts';
+import { setupKey } from './utils/ids.ts';
 import { moveWait } from './utils/moves.ts';
 import { SETTLED } from './utils/nudge.ts';
 import { AGED_MS, BACK_BATCH, SCAN_MS } from './utils/delay.ts';
@@ -50,9 +51,37 @@ export class WaitsJobs extends Context.Service<
       sentBack.push(nowMs);
       return true;
     };
+    // T3's Retry of a failed worktree setup, while the chat is still stuck on that try
+    const retried: Resume = (data, later, nowMs) =>
+      Effect.gen(function* retrying() {
+        const setups = yield* waits.setupsNow;
+        const wait = yield* repo.get(data.run);
+        if (wait?.state === 'resumed') return { outcome: 'sent' as const };
+        if (wait?.state === 'cancelled') return { outcome: 'dropped' as const, note: DROPPED };
+        if (!(yield* Effect.promise(() => network.online()))) {
+          if (!wait || nowMs - wait.stoppedMs < OFFLINE_LIMIT_MS)
+            return yield* Effect.promise(() => later(OFFLINE_LOOK_MS));
+          yield* moveWait(repo, data.run, { type: 'dropped' }, nowMs);
+          yield* waits.tell(data.thread, data.title, 'the internet was down for a day', SETUP_IT);
+          return { outcome: 'dropped' as const, note: 'the internet stayed down' };
+        }
+        if (!setups) return yield* Effect.promise(() => later());
+        const stuck = setups.find((s) => setupKey(s) === data.run);
+        if (!stuck) {
+          yield* moveWait(repo, data.run, { type: 'dropped' }, nowMs);
+          return { outcome: 'dropped' as const, note: DROPPED };
+        }
+        if (wait?.state === 'waiting') yield* moveWait(repo, data.run, { type: 'due' }, nowMs);
+        const said = yield* waits.retrySetup(stuck.thread, stuck.run);
+        if (!said.ok)
+          return yield* Effect.fail(new NudgeRefused({ message: said.detail.slice(0, 200) || "T3 didn't take it" }));
+        yield* moveWait(repo, data.run, { type: 'continued' }, nowMs);
+        return { outcome: 'sent' as const };
+      });
     const resumed: Resume = (data, later, nowMs) =>
       Effect.gen(function* resuming() {
         yield* set({ wait: { run: data.run, by: data.by } });
+        if (data.why === 'setup') return yield* retried(data, later, nowMs);
         const [stopped, why] = yield* Effect.all([waits.stoppedNow, waits.settledNow([data.run])], {
           concurrency: 2,
         });

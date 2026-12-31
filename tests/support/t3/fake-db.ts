@@ -106,6 +106,27 @@ export class FakeT3Db {
     );
   }
 
+  // A chat's run whose worktree setup ended saying `output`, as T3 leaves it; `status` 'interrupted' for a restart.
+  failSetup(run: string, thread: string, at: string, output: string, status = 'failed'): void {
+    this.addRun(run, thread, status, at, at);
+    this.db.run(
+      "update orchestration_v2_projection_runs set payload_json = json_set(payload_json, '$.workspacePreparation', json(?)) where run_id = ?",
+      [JSON.stringify({ type: 'worktree', baseRef: 'main' }), run],
+    );
+    this.item(run, thread, 'command_execution', { input: 'Preparing workspace', output });
+  }
+
+  item(run: string, thread: string, type: string, payload: Record<string, unknown>): void {
+    this.db.run('insert into orchestration_v2_projection_turn_items values (?, ?, ?, 1, ?, ?, ?)', [
+      `${run}-${type}`,
+      thread,
+      run,
+      type,
+      'done',
+      JSON.stringify({ runId: run, ...payload }),
+    ]);
+  }
+
   // The run going in the chat ('' : none).
   going(thread: string): string {
     return (

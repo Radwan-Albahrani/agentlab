@@ -9,6 +9,7 @@ import { Effect } from 'effect';
 import { CANCELLED_KEEP_MS, connection, handle, obliterateAll, queueOf, workerOf } from '@agentlab/platform/queue';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { T3Refused, T3Unreachable, type T3Client } from '@agentlab/t3';
+import type { StuckSetup } from '@agentlab/t3/db/setups';
 import { chats, waits as waitRows } from '#tests/support/accounts/tables.ts';
 import { agentNotes } from '#backend/src/features/notify/index.ts';
 import { network } from '#backend/src/core/utils/network.ts';
@@ -58,6 +59,8 @@ class World {
   stopped: Stopped[] | undefined = [];
   settled: Record<string, string> | undefined = {};
   refuse = (_thread: string) => '';
+  setups: StuckSetup[] | undefined = [];
+  retries: string[] = [];
   sent: string[] = [];
   texts: string[] = [];
 }
@@ -70,6 +73,8 @@ function t3With(ctx: TestCtx, w: World): T3Client {
         ? Effect.succeed(w.stopped.map((s) => ({ ...s, why: s.why ?? ('limit' as const) })))
         : Effect.fail(T3Unreachable.of('down')),
     ),
+    stuckSetups: Effect.suspend(() => (w.setups ? Effect.succeed(w.setups) : Effect.fail(T3Unreachable.of('down')))),
+    retrySetup: (thread, run) => Effect.sync(() => void w.retries.push(`${thread} ${run}`)),
     settledRuns: (runs) =>
       Effect.suspend(() => {
         const why = w.settled;
@@ -685,6 +690,76 @@ describe.skipIf(!socket)('resume jobs', () => {
     expect(await delays()).toEqual({});
     expect(states(db)).toEqual({ r1: 'cancelled' });
     expect(notes(db)).toEqual([]);
+  });
+
+  const stuck = (failed = NOW_MS, run = 's1'): StuckSetup => ({
+    thread: 't',
+    title: 'Big repo',
+    run,
+    requested: NOW_MS - 60_000,
+    failed,
+  });
+  const retry = (failed: number): ResumeData => ({ ...data(), run: `s1:setup:${failed}`, thread: 't', why: 'setup' });
+
+  test('a failed worktree setup is retried after 30 s, and nothing more is said once it works', async () => {
+    const w = new World();
+    const { waits, jobs, db } = waitsOn(queue, w);
+    w.setups = [stuck()];
+    await run(waits.scan(NOW_MS));
+    await run(waits.scan(NOW_MS)); // one wait per failed try
+    expect(await delays()).toEqual({ [`s1:setup:${NOW_MS}`]: 30_000 });
+    expect(await run(jobs.resume(retry(NOW_MS), later, NOW_MS + 30_000))).toEqual({ outcome: 'sent' });
+    w.setups = [];
+    await run(waits.scan(NOW_MS + 60_000));
+    expect(w.retries).toEqual(['t s1']);
+    expect(w.sent).toEqual([]); // no "continue": T3 starts the run itself
+    expect(states(db)).toEqual({ [`s1:setup:${NOW_MS}`]: 'resumed' });
+    expect(notes(db)).toEqual([]);
+  });
+
+  test('a setup that keeps failing is retried after 30 s, 2 min and 10 min, then left, saying so once', async () => {
+    const w = new World();
+    const { waits, jobs, db } = waitsOn(queue, w);
+    let at = NOW_MS;
+    for (const delay of [30_000, 120_000, 600_000]) {
+      w.setups = [stuck(at)];
+      await run(waits.scan(at));
+      expect((await delays())[`s1:setup:${at}`]).toBe(delay);
+      await run(jobs.resume(retry(at), later, at + delay));
+      at += delay + 10_000;
+    }
+    w.setups = [stuck(at)];
+    await run(waits.scan(at));
+    await run(waits.scan(at + 60_000));
+    expect((await delays())[`s1:setup:${at}`]).toBeUndefined();
+    w.setups = [stuck(at + 90_000)]; // the owner's own Retry failed too
+    await run(waits.scan(at + 90_000));
+    expect(w.retries).toHaveLength(3);
+    expect(notes(db).map((n) => n.text)).toEqual([
+      'Gave up on “Big repo”: its worktree setup kept failing. Open it and press Retry, or choose another workspace.',
+    ]);
+  });
+
+  test('a setup the person retried or moved meanwhile is left alone; T3 unable to say changes nothing', async () => {
+    const w = new World();
+    const { waits, jobs, db } = waitsOn(queue, w);
+    w.setups = [stuck()];
+    await run(waits.scan(NOW_MS));
+    w.setups = undefined;
+    await run(waits.scan(NOW_MS));
+    expect(states(db)).toEqual({ [`s1:setup:${NOW_MS}`]: 'waiting' });
+    w.setups = [];
+    expect(await run(jobs.resume(retry(NOW_MS), later, NOW_MS))).toEqual({ outcome: 'dropped', note: DROPPED });
+    expect(w.retries).toEqual([]);
+  });
+
+  test('a setup that failed long before it was first seen is never touched', async () => {
+    const w = new World();
+    const { waits, db } = waitsOn(queue, w);
+    w.setups = [stuck(NOW_MS - 7 * 86_400_000)];
+    await run(waits.scan(NOW_MS));
+    expect(await delays()).toEqual({});
+    expect(states(db)).toEqual({});
   });
 
   test('a wait nothing will run any more is over after the first scan; one kept for an old stop goes on', async () => {

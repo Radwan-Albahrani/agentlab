@@ -11,6 +11,7 @@ const AFTER = {
   retry: 'after the model was busy',
   signin: 'once signed in again',
   offline: 'once the internet is back',
+  setup: 'by retrying its worktree setup',
 };
 
 // Say "continue" to a stopped chat once what stopped it has cleared (a delayed job; its id names the stopped run, so
@@ -23,7 +24,7 @@ export const resume = defineJob({
     thread: z.string(),
     title: z.string(),
     by: z.enum(['schedule', 'hub']),
-    why: z.enum(['limit', 'retry', 'signin', 'offline']).default('limit'),
+    why: z.enum(['limit', 'retry', 'signin', 'offline', 'setup']).default('limit'),
   }),
   title: (d) => `Continue ${d.title ? `“${d.title}”` : 'a chat'} ${AFTER[d.why]}`,
   link: (d) => ({ label: 'T3 chat', thread: d.thread }),
