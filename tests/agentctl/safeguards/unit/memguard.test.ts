@@ -205,6 +205,14 @@ describe('the per-job cap', () => {
     expect(signalled(run('tick', { JOB_MEMORY: '0' }))).toEqual([]);
   });
 
+  test("a build run's own limit is its cap, whatever the setting", () => {
+    group(AGENT, { current: 7 * GIB, max: 8 * GIB });
+    addProcess({ pid: 10, sid: 10, comm: 'docker-init', env: ['AGENT_ID=a', 'AGENTLAB_BUILD_JOB=1'] });
+    addProcess({ pid: 11, sid: 11, comm: 'java', gb: 7 });
+    expect(signalled(run('tick'))).toEqual([]);
+    expect(signalled(run('tick', { JOB_MEMORY: `${4 * GIB}` }))).toEqual([]);
+  });
+
   test('what ignores SIGTERM gets SIGKILL after the wait', () => {
     group(AGENT);
     addProcess({ pid: 10, sid: 10, gb: 7 });
@@ -513,6 +521,12 @@ describe('keeping T3 apart from the jobs', () => {
     run(`${kernel} keep_apart`);
     expect(file(join(keep('docker-small.scope'), 'memory.low'))).toBe(String(GIB / 2));
     expect(existsSync(keep('docker-other.scope'))).toBe(false);
+  });
+
+  test('a build run is not split, though it has its agent’s environment', () => {
+    container(AGENT, 8 * GIB, ['AGENT_ID=sara', 'AGENTLAB_BUILD_JOB=1']);
+    run(`${kernel} keep_apart`);
+    expect(existsSync(keep())).toBe(false);
   });
 
   test('a process that is gone is passed over', () => {
