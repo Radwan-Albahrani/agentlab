@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BUN_VERSION, IN_GIT, LAUNCHER, REPO, run } from '#tests/agentctl/support/launcher.ts';
+import { BUN_VERSION, IN_GIT, LAUNCHER, REPO, run, WARM_CACHE } from '#tests/agentctl/support/launcher.ts';
 
 describe('Launcher', () => {
   test.skipIf(!IN_GIT || process.getuid?.() !== 0)(
@@ -25,7 +25,11 @@ describe('Launcher', () => {
         symlinkSync(process.execPath, `${d}/bun/${BUN_VERSION}/bun`);
         symlinkSync(BUN_VERSION, `${d}/bun/current`);
         writeFileSync(`${d}/cluster.toml`, `[cluster]\nname = "t"\ndata = "${d}/data"\n`);
+        // the packages an earlier build of this install kept: the tests have no network
+        mkdirSync(WARM_CACHE, { recursive: true });
+        symlinkSync(WARM_CACHE, `${d}/bun/cache`);
         const env = {
+          BUN_INSTALL_CACHE_DIR: `${d}/elsewhere`,
           AGENTLAB_RELEASES: `${d}/rel`,
           AGENTLAB_BUN_ROOT: `${d}/bun`,
           AGENTLAB_CONFIG: `${d}/cluster.toml`,
@@ -39,6 +43,7 @@ describe('Launcher', () => {
         expect(first.out).toMatch(/agent commands \(\d+ built, 0 reused\)/);
         // the packages are cached in the install's own folder, not HOME's: every build then finds them
         expect(readdirSync(`${d}/bun/cache`).length).toBeGreaterThan(0);
+        expect(existsSync(`${d}/elsewhere`)).toBe(false);
         expect(readlinkSync(`${d}/rel/current`)).toBe(`${head}-none`);
         expect(existsSync(`${d}/rel/${head}-none/.built`)).toBe(true);
         // built for containers that mount it: the web app is in it and the marker says so

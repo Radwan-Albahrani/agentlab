@@ -479,13 +479,15 @@ export async function health(ctx: Ctx, queue: Queue | undefined): Promise<CodeIn
   const states = await Promise.all(jobs.filter((j) => j.name === codeIndex.name).map((j) => j.getState()));
   const why = on(ctx) ? await paused(ctx) : '';
   const failed = all.filter(([, s]) => notIndexedYet(s)).length;
+  // one given up after aborts still has the index it had and is tried again by itself: nothing for the owner to do
+  const without = all.filter(([repo, s]) => notIndexedYet(s) && !(s.nightly && hasIndex(ctx, repo))).length;
   // short enough for a phone after the agent's name; paths and details are on the Sign-ins rows
   const attention = !on(ctx)
     ? null
     : why
       ? { title: 'code index paused', detail: pausedLine(why) }
-      : failed
-        ? { title: `${plural(failed, 'project')} not indexed`, detail: 'Open Sign-ins to see which and why' }
+      : without
+        ? { title: `${plural(without, 'project')} not indexed`, detail: 'Open Sign-ins to see which and why' }
         : null;
   return {
     on: on(ctx),

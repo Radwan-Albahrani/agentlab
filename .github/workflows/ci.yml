@@ -209,9 +209,18 @@ jobs:
         # a pull request's moved test files, or main's last merge's, keep the times measured at their old paths
         run: bun scripts/ci/timings-moved.ts .test-timings.json "${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'HEAD~1' }}"
       - if: steps.setup.outputs.needed == 'true'
+        # the tests have no network, and a few install the workspace's packages: Bun's cache holds them, filled by an
+        # install elsewhere (the restored node_modules leave it empty)
+        run: |
+          mkdir /tmp/packages
+          git ls-files bun.lock bunfig.toml package.json '*/package.json' | tar -cT - | tar -xC /tmp/packages
+          cd /tmp/packages && bun install --frozen-lockfile --ignore-scripts --silent
+        env: { BUN_INSTALL_CACHE_DIR: /tmp/bun-cache }
+      - if: steps.setup.outputs.needed == 'true'
         name: test
         env:
           TESTS: ${{ steps.setup.outputs.tests }}
+          BUN_INSTALL_CACHE_DIR: /tmp/bun-cache
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           AGENTLAB_TEST_RSS_MB: 1536
         run: |
@@ -234,9 +243,11 @@ jobs:
           seed=$RANDOM$RANDOM
           echo "seed $seed (bun test --seed=$seed reruns this order)"
           # as root, as on a host (the tests chown and write root-only files); the folders are words; the channels
-          # image's live test needs that image, so the images job runs it where it is built
-          # shellcheck disable=SC2086
+          # image's live test needs that image, so the images job runs it where it is built. With no network but the
+          # loopback, as in the nightly dependency check: a test that asks the internet fails here first
+          # shellcheck disable=SC2016,SC2086
           sudo -E env "PATH=$PATH" AGENTLAB_TEST_QUEUE='/tmp/queue/{worker}.sock' scripts/ci/budget.sh 60 "tests $SHARD" -- \
+            unshare --net sh -c 'ip link set lo up && exec "$@"' sh \
             bun test --parallel="$workers" --no-isolate --randomize --seed="$seed" --shard="$SHARD" \
               --timeout 30000 --timings=.test-timings.json "${update[@]}" $TESTS 2>&1 | tee /tmp/tests.log
           # a test skipped for what CI lacks (a Valkey, gcc, git) would pass unseen: CI has them all

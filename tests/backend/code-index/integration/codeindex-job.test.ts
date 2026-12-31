@@ -255,6 +255,8 @@ describe('indexing a repository', () => {
     expect(job.indexed(ctx)[repo]).toMatchObject({ ok: false });
     expect(job.indexed(ctx)[repo]).not.toHaveProperty('aborted');
     expect((await job.status(ctx, undefined)).notIndexed).toHaveLength(1);
+    // the owner is not asked: the index it had still serves
+    expect((await job.health(ctx, undefined)).attention).toBeNull();
     // a later run that works clears it
     expect(await job.runIndex(ctx, { repo, why: 'changed' }, never, fake(ctx, []))).toBe('updated');
     expect(job.indexed(ctx)[repo]).toMatchObject({ ok: true });

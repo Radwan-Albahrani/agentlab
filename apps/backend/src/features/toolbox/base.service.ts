@@ -67,6 +67,10 @@ export class ToolboxBaseService extends Context.Service<ToolboxBaseService, Tool
         const stamp = join(common, FETCHED);
         const lock = join(common, FETCHING);
         if (age(stamp) < FRESH_MS || !(yield* claim(lock))) return;
+        if (age(stamp) < FRESH_MS) {
+          rmdirSync(lock); // another caller fetched and let go between the two looks
+          return;
+        }
         const quiet = ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false'];
         const refspec = `+refs/heads/${branch}:refs/remotes/origin/${branch}`;
         yield* git([...quiet, 'fetch', '--quiet', '--no-tags', 'origin', refspec], o.cwd, o.fetchMs).pipe(
