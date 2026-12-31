@@ -597,6 +597,20 @@ test('a sent message can be edited after a preview', async () => {
   expect(last(t)?.state).toBe('sent');
 });
 
+test('an edit of a message only the owner reads goes at once, though someone else asked', async () => {
+  const t = taskIn('C_TECH', '302.1', 'U_ALEX');
+  await agentSends(t, [{ type: 'message', to: 'owner', text: 'Are you OK with the new corners?' }]);
+  const sent = got(ledger.items(t)[0], 'item');
+  expect([sent.state, sent.where]).toEqual(['sent', 'to you']);
+  const posted = got((sent.msgs as [string, string][])[0], 'where it went');
+  expect(posted[0]).toBe('D_OWNER');
+  await agentSends(t, [{ type: 'edit', id: sent.id, text: 'Are you OK with the new corners and the bar?' }]);
+  expect(last(t)?.state).toBe('sent');
+  expect(JSON.stringify(bot.messages)).not.toContain('Edit this?');
+  const edited = bot.updates.find((u) => u['ts'] === posted[1]);
+  expect(JSON.stringify(edited)).toContain('and the bar');
+});
+
 test('an edit of a message it never sent is refused', async () => {
   const t = taskIn();
   await agentSends(t, [{ type: 'edit', id: '3', text: 'x' }]);
