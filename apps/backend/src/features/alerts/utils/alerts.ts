@@ -57,6 +57,7 @@ export interface AlertsFile {
   watchdog: { seen: number | null }; // the newest firing already reported (epoch ms)
   names: Record<string, Who>; // by container, worked out when its incident started, kept while it is open
   told: Record<string, number>; // how full each open storage incident was at its lowest since its agents were last told
+  trimmed: number; // when the disks were last trimmed to see how full the WSL disk really is (epoch ms, 0 never)
   chats: Record<string, string>; // the T3 chat a notice started, by `<agent>:<alert kind>`: later notices of its kind go there while it is open
 }
 
@@ -70,6 +71,7 @@ export function loadFile(raw: unknown): AlertsFile {
     memguard: { offset: 0, seen: {}, recent: {}, ...file?.memguard },
     watchdog: file?.watchdog ?? { seen: null },
     names: file?.names ?? {},
+    trimmed: file?.trimmed ?? 0,
     chats: file?.chats ?? {},
     told: file?.told ?? {},
   };
@@ -517,6 +519,8 @@ export function watchdogReadings(text: string | null, file: AlertsFile, at = now
 
 export const HOST_AGENT = 'host agent'; // the host agent among the agents told (an agent's id has no space)
 const TELL_AGAIN = 3; // points
+const TRIM_EVERY_MS = 30 * MINUTE_MS; // well above BUDGET_EVERY_MS, so a measurement taken after a trim always comes in between
+const TRIM_MS = 2 * MINUTE_MS; // how long a trim may take: what was measured sooner after one does not count
 const FREE = 'Free space (sudo agentctl storage clean) or raise [storage] budget.';
 const CLEAN_NOW =
   "You have the owner's permission to start deleting right away, without asking. First: your own scratch, build caches, finished worktrees, test temp folders, and Docker build cache and unused images you made. " +
@@ -571,6 +575,12 @@ export function tellsAgain(file: AlertsFile, readings: readonly Reading[], notic
     }
   }
   return out;
+}
+
+// Whether the disks are trimmed before the WSL disk is called full: space freed in the pool counts as used there until
+// then, gigabytes of it while much is written.
+export function trimDue(d: disk.Disk | undefined, file: AlertsFile, at: number): boolean {
+  return d !== undefined && d.pct >= disk.WARN_AT && at - file.trimmed >= TRIM_EVERY_MS;
 }
 
 // The WSL disk filling (the pool's image, Docker's store and the OS share it): the same two levels as the budget.
@@ -713,7 +723,9 @@ export function storageReadings(
     const everyone = cluster.agents.filter((a) => a.id && a.path).map((a) => a.id);
     const told = hostAgent ? [...everyone, HOST_AGENT] : everyone;
     out.push(...budgetReadings(b, file, told));
-    if (b.wsl) out.push(...wslReadings(b.wsl, file, told));
+    // measured before the trim was done: its incidents wait for the next one, unless the disk is about to be full
+    if (b.wsl && (b.at - file.trimmed >= TRIM_MS || b.wsl.level === 'block'))
+      out.push(...wslReadings(b.wsl, file, told));
   }
   const shares = sharesOf(usage, cluster, at);
   if (!shares.length) return out; // nothing fresh to say about them: open incidents wait
