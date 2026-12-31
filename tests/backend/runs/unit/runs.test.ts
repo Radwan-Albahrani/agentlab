@@ -535,7 +535,7 @@ describe('a run that ends without a pull request', () => {
       ask: null,
       waitsOn: '',
     });
-    const comments = await commentsOf(w.ctx, issue.id);
+    const comments = commentsOf(w.ctx, issue.id);
     expect(comments.filter((c) => c.body === report.said)).toHaveLength(1);
     expect(w.jobs.notified.map((n) => [n.person, n.kind])).toEqual([[IDRIS, 'status']]);
   });
