@@ -1030,6 +1030,8 @@ connect | disconnect | manifest | remove | secret | settings | restart | stop | 
   stopped, each only while no run of the chat is going. These leave no trace step: the companion has no record of them.
   The agent groups watch chats in T3's list, and review chats in a `Reviews` group (a companion says so with `purpose`
   on its bridge start): each once, as it opens, in the group the owner already keeps such chats in, whatever its name.
+  A companion's other chats go to a `Companion tasks` group, which can be renamed; one moved elsewhere takes no later
+  one along.
 - **Settings and secrets** can also be edited by the owner in their hub.
 - The agentlab-managed `companion` skill (installed for Claude Code and Codex on every start) teaches the agent all of
   this; the instructions file only points at it.

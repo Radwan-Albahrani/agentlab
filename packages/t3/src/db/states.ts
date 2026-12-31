@@ -1,6 +1,6 @@
 // Where each chat stands in the owner's list: settled or active, pinned, snoozed, gone, and when its newest run was asked
 // for (what tells T3's own unsettle on a new message from the owner's).
-import { and, desc, inArray, isNotNull, max } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, max } from 'drizzle-orm';
 import { Effect } from 'effect';
 import { epochMs, field, query, type T3, type T3DbError } from './index.ts';
 import { Run, Thread } from './schema.ts';
@@ -19,8 +19,12 @@ export interface ChatGroup {
   name: string;
 }
 
-// The group the newest of these chats is in; undefined when none is in one.
-export function groupAmong(db: T3, threads: readonly string[]): Effect.Effect<ChatGroup | undefined, T3DbError> {
+// The group the newest of these chats is in (`only`: counting that group alone); undefined when none is in one.
+export function groupAmong(
+  db: T3,
+  threads: readonly string[],
+  only?: string,
+): Effect.Effect<ChatGroup | undefined, T3DbError> {
   return Effect.gen(function* among() {
     if (!threads.length) return undefined;
     const id = field(Thread.payload, 'group.id');
@@ -28,7 +32,7 @@ export function groupAmong(db: T3, threads: readonly string[]): Effect.Effect<Ch
       db
         .select({ id, name: field(Thread.payload, 'group.name') })
         .from(Thread)
-        .where(and(inArray(Thread.threadId, [...threads]), isNotNull(id)))
+        .where(and(inArray(Thread.threadId, [...threads]), only === undefined ? isNotNull(id) : eq(id, only)))
         .orderBy(desc(Thread.updatedAt))
         .limit(1)
         .get(),

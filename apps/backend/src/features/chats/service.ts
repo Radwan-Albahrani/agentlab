@@ -44,6 +44,7 @@ export class ChatsService extends Context.Service<
     readonly startedOverBridge: (start: BridgeStart) => Effect.Effect<void>;
     // the newest review chats' threads
     readonly reviews: () => Effect.Effect<string[]>;
+    readonly companionTasks: () => Effect.Effect<string[]>; // the chats companions opened, reviews apart
     // for good: a reply in its Docket thread goes on in the same chat
     readonly startedForMention: (start: MentionStart) => Effect.Effect<void>;
     readonly archived: (threadId: string, atMs: number) => Effect.Effect<void>;
@@ -125,6 +126,7 @@ export class ChatsService extends Context.Service<
             withLogger('chats.bridge_start', { fields: { chat: { thread: s.threadId }, companion: s.companionId } }),
           ),
       reviews: () => repo.reviews(),
+      companionTasks: () => repo.companionTasks(),
       startedForMention: (s) =>
         repo
           .put({
