@@ -1,7 +1,7 @@
 // `git worktree add`, cloned: on a disk with reflinks (btrfs; agentctl formats agent disks so), the new worktree is a
 // copy-on-write clone of the repository's main checkout (its build output too), so it costs only the files it changes.
-// git then reads that checkout's commit into the index, drops the files the main checkout has that git neither tracks
-// nor ignores, and checks out the target, writing only what differs. Where cloning can't work it is a plain worktree:
+// It takes that checkout's index too, so git need not read the files again, drops the files the main checkout has that
+// git neither tracks nor ignores, and checks out the target, writing only what differs. Where cloning can't work it is a plain worktree:
 // this only ever saves space, it never fails a command that would have worked. The git shim (agent-git) sends
 // `git worktree add` here; `git worktree remove` needs nothing special.
 // Packages belong to what a commit installs, not to the main checkout: the repository keeps a copy of them for each
@@ -59,6 +59,13 @@ const defaults = (): Options => ({
         detached: true,
       }).unref();
     }),
+  refreshLater: (path) =>
+    Effect.sync(() => {
+      Bun.spawn([...IDLE, process.env['AGENT_REAL_GIT'] || '/usr/local/bin/git', '-C', path, 'status', '--porcelain'], {
+        stdio: ['ignore', 'ignore', 'ignore'],
+        detached: true,
+      }).unref();
+    }),
   cwd: process.cwd(),
   err: writeErr,
   proc: '/proc',
@@ -75,6 +82,10 @@ interface Kept {
   dir: string;
   snapshot: boolean;
 }
+
+// Files copied with their times are what the index says, though the disk numbers them anew.
+const COPIED = ['-c', 'core.checkStat=minimal', '-c', 'core.trustctime=false'];
+const AT_ONCE = 1000; // paths in one copy command
 
 const LIST = 'dirs.json';
 const INSTALL = 'installed'; // the copy was made after an install, not just found beside the lockfile
@@ -133,9 +144,9 @@ export class ToolboxWorktreeService extends Context.Service<
         return p.stdout.trim();
       });
 
-    const cloned = (from: string, to: string) =>
+    const cloning = (args: string[], cwd?: string) =>
       Effect.gen(function* copying() {
-        const p = yield* spawned([...opts.clone, from, to]);
+        const p = yield* spawned([...opts.clone, ...args], cwd);
         if (p.code) {
           return yield* new ToolboxFailed({
             step: 'clone',
@@ -143,6 +154,8 @@ export class ToolboxWorktreeService extends Context.Service<
           });
         }
       });
+
+    const cloned = (from: string, to: string) => cloning([from, to]);
 
     const worktrees = (repo: string) => Effect.map(git('-C', repo, 'worktree', 'list', '--porcelain'), worktreePaths);
 
@@ -371,26 +384,55 @@ export class ToolboxWorktreeService extends Context.Service<
         Effect.as(0),
       );
 
+    // The main checkout's paths to copy: whole folders, but those that hold packages `give` puts in place entry by entry.
+    const sources = (main: string, packages: readonly string[]): string[] => {
+      const skip = new Set(['node_modules', ...packages]);
+      const open = new Set<string>();
+      for (const dir of skip) for (let up = dirname(dir); up !== '.'; up = dirname(up)) open.add(up);
+      const paths = (folder: string): string[] =>
+        readdirSync(join(main, folder), { withFileTypes: true }).flatMap((entry) => {
+          const path = join(folder, entry.name);
+          if (skip.has(path) || SKIP.has(path)) return [];
+          return open.has(path) && entry.isDirectory() ? paths(path) : [path];
+        });
+      return paths('').toSorted();
+    };
+
+    const indexOf = (checkout: string) =>
+      git('-C', checkout, 'rev-parse', '--path-format=absolute', '--git-path', 'index');
+
+    // The main checkout's index for its clone, so git need not read every file again. One with entries git was told not
+    // to look at (assume-unchanged, sparse) would hide what differs there: then git reads the files.
+    const index = (main: string, path: string) =>
+      Effect.gen(function* indexing() {
+        const entries = yield* git('-C', main, 'ls-files', '-v', '-z');
+        if (entries.split('\0').some((entry) => /^[a-zS]/.test(entry))) {
+          yield* git('-C', path, 'read-tree', yield* git('-C', main, 'rev-parse', 'HEAD'));
+          yield* git('-C', path, 'update-index', '-q', '--refresh');
+          return;
+        }
+        const p = yield* spawned(['cp', '-p', yield* indexOf(main), yield* indexOf(path)]);
+        if (p.code) return yield* new ToolboxFailed({ step: 'clone', why: p.stderr.trim().slice(-200) });
+      });
+
     // The main checkout's files but its packages into the new worktree (which holds only its .git link), as clones; on
     // any failure the worktree is left as git made it.
-    const clone = (main: string, path: string): Effect.Effect<void, ToolboxFailed> => {
-      const copied: string[] = [];
-      const remove = Effect.forEach(copied, (name) => Effect.ignore(gone(join(path, name))));
-      return Effect.gen(function* cloning() {
-        const names = yield* Effect.sync(() => readdirSync(main).toSorted());
-        for (const name of names) {
-          if (SKIP.has(name) || name === 'node_modules') continue;
-          yield* cloned(`${main}/${name}`, `${path}/${name}`);
-          copied.push(name);
+    const clone = (main: string, path: string): Effect.Effect<void, ToolboxFailed> =>
+      Effect.gen(function* copying() {
+        const paths = sources(main, (yield* depsOf(main))?.dirs ?? []);
+        for (let n = 0; n < paths.length; n += AT_ONCE) {
+          yield* cloning(['--parents', '-t', path, '--', ...paths.slice(n, n + AT_ONCE)], main);
         }
-        const head = yield* git('-C', main, 'rev-parse', 'HEAD');
-        yield* git('-C', path, 'read-tree', head); // what the clone holds
-        yield* git('-C', path, 'update-index', '-q', '--refresh');
-        yield* git('-C', path, 'clean', '-fdq'); // files the main checkout had that git neither tracks nor ignores
+        yield* index(main, path);
+        yield* git(...COPIED, '-C', path, 'clean', '-fdq'); // files the main checkout had that git neither tracks nor ignores
       }).pipe(
-        Effect.onError(() => remove.pipe(Effect.andThen(Effect.ignore(git('-C', path, 'read-tree', '--empty'))))),
+        Effect.onError(() =>
+          Effect.sync(() => readdirSync(path).filter((name) => name !== '.git')).pipe(
+            Effect.flatMap(Effect.forEach((name) => Effect.ignore(gone(join(path, name))))),
+            Effect.andThen(Effect.ignore(git('-C', path, 'read-tree', '--empty'))),
+          ),
+        ),
       );
-    };
 
     // `git worktree add args`: made with --no-checkout, cloned when it can be, then checked out, with the hook git runs
     // after its own checkout. Whoever asks for --no-checkout fills the worktree themselves (T3, from its own cache), so
@@ -424,9 +466,16 @@ export class ToolboxWorktreeService extends Context.Service<
               }),
             ),
           ));
-        const reset = yield* spawned([opts.git, '-C', path, 'reset', '-q', '--hard', 'HEAD'], undefined, false);
+        const reset = yield* spawned(
+          [opts.git, ...(whole ? COPIED : []), '-C', path, 'reset', '-q', '--hard', 'HEAD'],
+          undefined,
+          false,
+        );
         if (reset.code) return reset.code;
-        if (whole) yield* give(main, path);
+        if (whole) {
+          yield* give(main, path);
+          yield* opts.refreshLater(path);
+        }
         const head = yield* git('-C', path, 'rev-parse', 'HEAD');
         const none = '0'.repeat(head.length);
         const hook = ['hook', 'run', '--ignore-missing', 'post-checkout', '--', none, head, '1'];

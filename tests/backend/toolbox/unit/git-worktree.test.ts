@@ -31,6 +31,7 @@ let tmp = '';
 let repo = '';
 let errors: string[] = [];
 let later: string[] = [];
+let refreshed: string[] = [];
 
 function git(cwd: string, ...args: string[]): string {
   const p = Bun.spawnSync([GIT ?? 'git', ...args], { cwd, env: { ...process.env, ...ENV }, stderr: 'pipe' });
@@ -62,6 +63,7 @@ const opts = (clone = ['cp', '-a']): Options => ({
   clone, // this test disk has no reflinks: the same steps, copied
   subvolume: ['mkdir'], // nor subvolumes
   snapshot: ['cp', '-a'],
+  refreshLater: (path) => Effect.sync(() => void refreshed.push(path)),
   keepLater: (checkout) => Effect.sync(() => void later.push(checkout)),
   cwd: repo,
   err: (t) => errors.push(t),
@@ -101,6 +103,7 @@ beforeEach(() => {
   repo = join(tmp, 'main');
   errors = [];
   later = [];
+  refreshed = [];
   mkdirSync(repo);
   mkdirSync(join(tmp, 'proc'));
 });
@@ -151,6 +154,30 @@ describe.skipIf(!GIT)('with git', () => {
     expect(later).toEqual([repo]); // its packages are kept afterwards
     git(repo, 'worktree', 'remove', wt); // an ordinary worktree: plain git removes it
     expect(existsSync(wt)).toBe(false);
+  });
+
+  test("the clone comes with the main checkout's index, and an edit there stays there", () => {
+    write(`${repo}/lib.js`, 'emas'); // the same size, in the same second
+    const wt = add('wt');
+    expect(read(join(wt, 'lib.js'))).toBe('same');
+    expect(refreshed).toEqual([wt]);
+    git(repo, 'update-index', '--assume-unchanged', 'lib.js'); // git no longer says it differs
+    const other = add('other');
+    expect(read(join(other, 'lib.js'))).toBe('same');
+    expect(git(other, 'status', '--porcelain')).toBe('');
+  });
+
+  test("a workspace's packages are not cloned where the kept ones go, and the rest of its folder is", () => {
+    git(repo, 'checkout', '-q', '-f', 'main');
+    expect(main(['keep', repo], opts())).toBe(0);
+    write(`${repo}/apps/web/node_modules/late/index.js`, 'installed after that');
+    write(`${repo}/apps/web/dist/out.js`, 'built');
+    const cp = join(tmp, 'cp');
+    writeFileSync(cp, `#!/bin/sh\necho "$@" >> ${tmp}/copied\nexec cp -a "$@"\n`);
+    chmodSync(cp, 0o755);
+    const wt = add('wt', 'main', opts([cp]));
+    expect(files(join(wt, 'apps'))).toEqual(new Set(['web/package.json', 'web/dist/out.js']));
+    expect(read(join(tmp, 'copied'))).not.toContain('node_modules');
   });
 
   test("a finished install is kept for its lockfile, and a worktree of it gets that, not the main checkout's", () => {

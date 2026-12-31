@@ -1935,7 +1935,8 @@ idle package caches. Backups are rotated to their cap. `agentlab-fstrim.timer` t
 trimmed first; people and agents are told only if it still is at the next measurement, or at once when builds are already refused.
 
 **New worktrees have their packages.** On an agent's btrfs disk, `git worktree add` (the image's git shim,
-`agent-git-worktree`) clones the worktree copy-on-write from the main checkout. Its `node_modules` comes from a copy
+`agent-git-worktree`) clones the worktree copy-on-write from the main checkout, with that checkout's index, so git does
+not read every file again. Its `node_modules` comes from a copy
 kept for what the target commit installs: its lockfiles, `patches/` and package manager config. The repository keeps
 the three latest used in `<git dir>/agentlab-packages`; one is made after a full install finishes in any checkout (the
 throttle's `agent-throttle-run`), in the background and behind everything else. A worktree gets it as a snapshot (with

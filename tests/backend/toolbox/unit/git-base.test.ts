@@ -55,6 +55,7 @@ const opts = (more: Partial<Options> = {}): Options => ({
   clone: ['cp', '-a'],
   subvolume: ['mkdir'],
   snapshot: ['cp', '-a'],
+  refreshLater: () => Effect.void,
   keepLater: () => Effect.void,
   cwd: repo,
   err: (t) => errors.push(t),
