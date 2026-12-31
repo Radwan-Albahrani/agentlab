@@ -131,7 +131,10 @@ export const queuedSince = (c: Pick<DocketCard, 'ran' | 'updated'>, now: number)
 
 /** Why a queued run, or a start waiting for a slot, has not started, with a time when there is one; '' when nothing
  * names why. */
-export function waitLine(c: Pick<DocketCard, 'wait' | 'assignee' | 'assigneeName' | 'stage'>, now: number): string {
+export function waitLine(
+  c: Pick<DocketCard, 'wait' | 'assignee' | 'assigneeName' | 'stage' | 'note'>,
+  now: number,
+): string {
   const w = c.wait;
   if (!w) return '';
   // a running run's chat held by the limit: the run is paused, not waiting to start
@@ -147,7 +150,7 @@ export function waitLine(c: Pick<DocketCard, 'wait' | 'assignee' | 'assigneeName
   }
   if (w.why === 'slot')
     return `Waiting for a free slot · ${w.ahead ? `${plural(w.ahead, 'run')} ahead` : 'next in line'}`;
-  if (w.why === 'person') return ''; // the run's own words say who must do what
+  if (w.why === 'person') return c.note; // the run's own words say who must do what
   if (w.why === 'review') {
     const r = w.review;
     if (r?.state === 'waiting') return r.words;
@@ -171,6 +174,10 @@ export function runNote(c: Queued, now = Date.now()): string {
   if (Number(attempt[1]) > 1) return `Queued · attempt ${attempt[1]}`;
   return `Queued · waiting for ${agentWord(c)} to start it`;
 }
+
+/** Whether its card shows an agent at work: not while it asks, or its checks wait for someone. */
+export const atWork = (c: Pick<DocketCard, 'stage' | 'waitsOn' | 'wait'>) =>
+  isRunning(c) && c.waitsOn === '' && c.wait?.why !== 'person';
 
 /** How a live run is held: paused while it waits for something that will pass, stuck when nothing will. */
 export function runHeld(c: Queued): 'paused' | 'stuck' | undefined {
@@ -851,6 +858,8 @@ export function historyLine(
     case 'stage': {
       // a past stop reads as the ask it was, not the run's "Stopping…" of now
       const stage = e.to === 'stopping' ? 'Stop asked' : stageLabel(e.to as DocketStage) || 'Idle';
+      // an approved run that waits says so itself: "Ready to merge" before it would say the opposite
+      if (e.to === 'merge_ok' && e.detail.startsWith('Waiting: ')) return { icon: 'history', text: e.detail };
       return { icon: 'history', text: `${stage}${e.detail ? `: ${e.detail}` : ''}` };
     }
     case 'asked': {
