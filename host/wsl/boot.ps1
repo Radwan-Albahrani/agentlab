@@ -10,6 +10,7 @@
 # sees a stopped distro and leaves it alone. Each compaction's result is one JSON line in compact.last.
 # A fixed-size disk ($DiskFixed, [wsl] disk_type = "fixed", or a VHDX whose blocks are all allocated) is never resized
 # or compacted: a resize would make it dynamic again or fail, and a compaction frees nothing.
+# When agentctl has written a newer boot.ps1, the task goes on with it the next time WSL goes down.
 # To keep WSL down on purpose (to compact or copy its disk), disable this task first, then stop it:
 #   Disable-ScheduledTask -TaskPath '\agentlab\' -TaskName agentlab-boot (the watchdog leaves a disabled one alone)
 # Log: boot.log in $Dir; boot.up there holds the time the distro's keepalive last started (gone while it is down), and
@@ -188,8 +189,15 @@ function Compress-DistroDisk($why, $keepalive) {
 }
 
 Log "=== boot task started for $Distro (Windows booted $((Get-CimInstance Win32_OperatingSystem).LastBootUpTime))"
+$running = Get-Content $PSCommandPath -Raw
 $wait = 15
 while ($true) {
+    $newest = Get-Content $PSCommandPath -Raw -ErrorAction SilentlyContinue
+    if ($newest -and $newest -ne $running) {
+        Log 'boot.ps1 changed: going on with the new one'
+        & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File $PSCommandPath
+        exit $LASTEXITCODE
+    }
     $started = Get-Date
     $fixed = Test-FixedDisk
     Set-DiskSize $fixed

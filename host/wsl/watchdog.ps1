@@ -8,7 +8,8 @@
 #   blocked     it missed $misses probes in a row but the distro runs: only new sessions fail, so it is never restarted
 # A probe while the distro is not running counts as nothing: bringing it back is the boot task's job.
 # A miss counts only when boot.beat stands still too: the boot task's open session prints into it every 5 s, which
-# needs no new connection into WSL (a probe needs one, and fragmented memory alone refuses it).
+# needs no new connection into WSL (a probe needs one, and fragmented memory alone refuses it). When WSL answers and
+# nothing writes it (a boot task still running a script from before boot.beat), this starts a session that does.
 # Every firing appends one JSON line {at, kind: 'watchdog', action, reason} to watchdog.jsonl in $Dir (action restart,
 # recovered, boot-task-started or blocked, once per spell of $Limit); the host reads it to alert the owner once per line.
 # Log: watchdog.log. Every run writes what it saw to watchdog.last: "<UTC time> <answered | stopped | failed N |
@@ -45,6 +46,19 @@ function Test-Beat {
         if ((Get-BeatLength) -gt $first) { return $true }
     }
     return $false
+}
+
+# The session boot.ps1's keepalive runs too; it outlives this run and ends when WSL goes down.
+function Start-Beat {
+    $session = @{
+        FilePath               = $wsl
+        ArgumentList           = @('-d', $Distro, '-u', 'root', '--exec', '/bin/sh', '-c', '"while echo .; do sleep 5; done"')
+        WindowStyle            = 'Hidden'
+        RedirectStandardOutput = Join-Path $Dir 'boot.beat'
+        ErrorAction            = 'Stop'
+    }
+    try { Start-Process @session; Log 'nothing wrote boot.beat: started a session that does' }
+    catch { Log "could not start a session for boot.beat: $($_.Exception.Message)" }
 }
 
 $state = 'ok'
@@ -89,6 +103,7 @@ if ($answer -eq 'answered') {
         if ($state -eq 'blocked') { Log 'WSL takes new sessions again' }
         Save 'ok' 0
     }
+    if (-not (Test-Beat)) { Start-Beat }
     exit 0
 }
 
