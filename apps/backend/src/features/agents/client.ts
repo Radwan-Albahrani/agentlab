@@ -23,6 +23,7 @@ import { readFromWire } from './utils/wire.ts';
 
 export const SUMMARY_FRESH = 15_000; // ms
 export const SUMMARY_KEEP = 600_000; // ms
+export const HOME_KEEP = 86_400_000; // ms: what Home and the menu show, so an open after a quiet day waits for no agent
 export const PAGE_FRESH = 2_000; // ms: what a page of the agent shows, asked again behind every look
 export const KITS_FRESH = 10_000; // ms: a QA kit being made takes minutes
 export const ASKS_TIMEOUT = 2_000; // ms: an agent that hangs never holds the menu's Needs you number
@@ -48,7 +49,7 @@ export interface AgentsApi {
   get<K extends keyof Calls>(agent: string, call: K, input: Input<Calls[K]>): Promise<Output<Calls[K]>>;
   // a change on the agent's: its refusal carries its why; no answer is "not reachable". Its card is dropped
   post<K extends keyof Calls>(agent: string, call: K, input: Input<Calls[K]>): Promise<Output<Calls[K]>>;
-  // the agent's card data (null when it does not answer), kept as SUMMARY_FRESH and SUMMARY_KEEP say
+  // the agent's card data (null when it does not answer), kept as SUMMARY_FRESH and HOME_KEEP say
   summary(agent: string): Promise<Summary | null>;
   summaries(agents: string[]): Promise<Map<string, Summary | null>>;
   // the agent's background jobs as it serves them (contracts' `jobs`); none when it doesn't answer
@@ -91,6 +92,8 @@ export interface AgentsApi {
   t3Thread(agent: string, thread: string): Promise<ThreadIssue | null>;
   // a browser's sign-in to the agent's T3 web app: T3's Set-Cookie, [] when it is signed in already or can't be asked
   t3Session(agent: string, browser: Input<typeof accounts.browserSession>): Promise<string[]>;
+  // asks for what Home shows of the agents, so the first open after a start finds it kept
+  warm(agents: readonly string[]): Promise<void>;
   // everything kept of the agent's
   forget(agent: string): void;
 }
@@ -103,19 +106,29 @@ export class AgentsClient extends Context.Service<AgentsClient, AgentsApi>()('ag
     changed: AgentChanged = () => undefined,
   ): AgentsApi {
     // an answer kept by agent, shown on these screens
-    const keptFor = <T>(screens: readonly string[], freshMs = PAGE_FRESH, same?: (a: T, b: T) => boolean) =>
+    const keptFor = <T>(
+      screens: readonly string[],
+      freshMs = PAGE_FRESH,
+      same?: (a: T, b: T) => boolean,
+      keepMs = SUMMARY_KEEP,
+    ) =>
       new KeptAnswers<T>({
         freshMs,
-        keepMs: SUMMARY_KEEP,
+        keepMs,
         changed: (agent) => {
           changed(agent, screens);
         },
         ...(same ? { same } : {}),
       });
-    const cards = keptFor<Summary | null>(['overview', 'nav'], SUMMARY_FRESH, sameCard);
-    const asks = keptFor<number>(['nav'], SUMMARY_FRESH); // its PR watches' asks
-    const failedJobs = keptFor<JobView[]>(['overview']);
-    const watchLists = keptFor<Output<typeof watchOwner.list>>(['watches', 'overview', 'nav']);
+    const cards = keptFor<Summary | null>(['overview', 'nav'], SUMMARY_FRESH, sameCard, HOME_KEEP);
+    const asks = keptFor<number>(['nav'], SUMMARY_FRESH, undefined, HOME_KEEP); // its PR watches' asks
+    const failedJobs = keptFor<JobView[]>(['overview'], PAGE_FRESH, undefined, HOME_KEEP);
+    const watchLists = keptFor<Output<typeof watchOwner.list>>(
+      ['watches', 'overview', 'nav'],
+      PAGE_FRESH,
+      undefined,
+      HOME_KEEP,
+    );
     const kits = keptFor<Output<Calls['qaKitNow']>['making']>(['now'], KITS_FRESH);
     const reads = new Map(KEPT_READS.map(([call, screens]) => [call, keptFor<unknown>(screens)]));
 
@@ -282,6 +295,11 @@ export class AgentsClient extends Context.Service<AgentsClient, AgentsApi>()('ag
         } catch {
           return [];
         }
+      },
+      warm: async (agents) => {
+        await Promise.allSettled(
+          agents.flatMap((a) => [summary(a), self.watchAsks(a), self.watches(a), self.jobs(a, 'failed')]),
+        );
       },
       forget: (agent) => {
         forget(agent);

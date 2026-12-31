@@ -700,8 +700,9 @@ const program = Effect.gen(function* hubProgram() {
     await services.net.offlineSince();
   });
 
-  // the agents' cards are slow to make (the hub keeps them): asked once now, the first page is quick
-  void services.agents.summaries(agentIds(services.cluster()));
+  // what Home shows of the agents is slow to make (the hub keeps it): asked once now, the first page is quick
+  void services.agents.warm(agentIds(services.cluster()));
+  void services.t3.ready(agentIds(services.cluster()));
 
   // Docket's changes, followed once for every tab; both of its listeners answer from the same database
   const dockets = hub.docket.published ? [hub.docket.main, hub.docket.published] : [hub.docket.main];

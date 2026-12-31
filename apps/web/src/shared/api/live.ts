@@ -44,10 +44,15 @@ export function startLive(qc: QueryClient) {
   });
   if (typeof EventSource === 'undefined') return;
   let source: EventSource | null = null;
+  let first = true;
   const connect = () => {
     source = new EventSource('/api/events');
     source.addEventListener('open', () => {
       open = true;
+      if (!first) return;
+      first = false;
+      // the page opened with the hub's last answers: what changed before this stream listened is read once, behind them
+      void qc.invalidateQueries({ type: 'active' }, { cancelRefetch: false });
     });
     source.addEventListener('error', () => {
       open = false; // the browser retries on its own; the queries poll meanwhile

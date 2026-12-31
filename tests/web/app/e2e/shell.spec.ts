@@ -134,11 +134,13 @@ test('live updates: a change notice from the hub refetches only the screen it na
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
+  let streams = 0;
   await page.route(/\/api\/events$/, async (route) => {
-    await held;
+    const first = ++streams === 1; // it opens and ends, and the browser connects again
+    if (!first) await held;
     await route.fulfill({
       headers: { 'Content-Type': 'text/event-stream' },
-      body: 'retry: 600000\n\ndata: {"changed":["overview"]}\n\n',
+      body: first ? 'retry: 50\n\ndata: {"changed":[]}\n\n' : 'retry: 600000\n\ndata: {"changed":["overview"]}\n\n',
     });
   });
   const asked: string[] = [];
@@ -146,6 +148,9 @@ test('live updates: a change notice from the hub refetches only the screen it na
   await page.goto('/');
   await settled(page);
   const count = (path: string) => asked.filter((p) => p === path).length;
+  // the first stream to open reads what is shown once; the notice comes on the next
+  await expect.poll(() => Math.min(streams - 1, count('/api/nav'), count('/api/overview'))).toBeGreaterThan(0);
+  await settled(page);
   const [overviews, navs] = [count('/api/overview'), count('/api/nav')];
   release?.();
   await expect.poll(() => count('/api/overview')).toBeGreaterThan(overviews);
