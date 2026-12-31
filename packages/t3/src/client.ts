@@ -202,6 +202,12 @@ export interface T3Client extends T3Reads {
   // where each chat stands in the owner's list (settled, pinned, snoozed, archived or deleted, newest run)
   chatStates(threads: readonly string[]): Effect.Effect<Record<string, ChatState>, T3Unreachable>;
   groupAmong(threads: readonly string[]): Effect.Effect<ChatGroup | undefined, T3Unreachable>; // the newest one's group
+  // a new chat into the group the chats like it are in, whatever its owner named it; `otherwise` when none is in one
+  joinGroup(
+    thread: string,
+    beside: readonly string[],
+    otherwise: ChatGroup,
+  ): Effect.Effect<void, T3Unreachable | T3Refused>;
   routing: Effect.Effect<Routing, T3Unreachable>; // its projects and newest chats, for routing a companion's chat
   restartServer: Effect.Effect<void, T3Refused>; // supervisord's restart of T3's server
   up: Effect.Effect<boolean>; // T3's server answers on its port
@@ -760,6 +766,9 @@ export function client(c: Config): T3Client {
         ifDb('its chats’ group', (db) => groupAmong(db, threads), undefined),
         'onError',
       ),
+    joinGroup(thread, beside, otherwise) {
+      return Effect.flatMap(this.groupAmong(beside), (found) => this.group(thread, found ?? otherwise));
+    },
     routing: op(
       'routing',
       {},

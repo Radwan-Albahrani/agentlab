@@ -12,6 +12,7 @@ export interface BridgeStart {
   companionId: string; // the companion's cluster name (its bot's container)
   personaId: string | undefined; // its record, when it has one
   requestId: string; // <companion>/<the start's request id>
+  review?: boolean; // the chat is a review's
   atMs: number;
 }
 
@@ -41,6 +42,8 @@ export class ChatsService extends Context.Service<
     // the chat a bridge start with this request id opened in the last day
     readonly keptStart: (requestId: string, nowMs: number) => Effect.Effect<string | undefined>;
     readonly startedOverBridge: (start: BridgeStart) => Effect.Effect<void>;
+    // the newest review chats' threads
+    readonly reviews: () => Effect.Effect<string[]>;
     // for good: a reply in its Docket thread goes on in the same chat
     readonly startedForMention: (start: MentionStart) => Effect.Effect<void>;
     readonly archived: (threadId: string, atMs: number) => Effect.Effect<void>;
@@ -112,7 +115,7 @@ export class ChatsService extends Context.Service<
         repo
           .add({
             threadId: s.threadId,
-            purpose: 'bridge',
+            purpose: s.review ? 'review' : 'bridge',
             companionId: s.companionId,
             personaId: s.personaId ?? null,
             requestId: s.requestId,
@@ -121,6 +124,7 @@ export class ChatsService extends Context.Service<
           .pipe(
             withLogger('chats.bridge_start', { fields: { chat: { thread: s.threadId }, companion: s.companionId } }),
           ),
+      reviews: () => repo.reviews(),
       startedForMention: (s) =>
         repo
           .put({

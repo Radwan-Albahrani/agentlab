@@ -50,15 +50,17 @@ export class CleanupRetentionService extends Context.Service<
       const watched = sql`select id from watches where state not in (${over})`;
       const of = (...purposes: ChatPurpose[]): string[] =>
         started.filter((r) => purposes.includes(r.purpose)).map((r) => r.thread);
+      // a companion's review chat counts as its other chats do: it says itself when its review is over
+      const asked = started.filter((r) => r.purpose === 'review' && r.companion).map((r) => r.thread);
       const ours = {
-        reviews: new Set(of('review')),
+        reviews: new Set(of('review').filter((thread) => !asked.includes(thread))),
         watches: new Set([
           ...of('watch', 'check'),
           ...threads(sql`select thread from watches union select setup as thread from watches`),
           ...threads(sql`select thread from watch_checks union select thread from watch_check_chats`),
         ]),
         runs: new Set([...of('plan', 'work', 'fix', 'mention'), ...threads(sql`select thread from mentions`)]),
-        tasks: new Set(of('bridge')),
+        tasks: new Set([...of('bridge'), ...asked]),
         other: new Set(threads(sql`select thread from qa_kit_runs`)),
       };
       const holds = new Map<string, string>();

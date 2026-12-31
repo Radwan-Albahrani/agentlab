@@ -12,6 +12,7 @@ import type { ChatsService } from './service.ts';
 import { bridgeError } from './utils/answer.ts';
 import { modelOf, type StartInput } from './utils/bridge.ts';
 import { companions } from './utils/companions.ts';
+import { joinReviews } from './utils/review-group.ts';
 
 type Chats = Context.Service.Shape<typeof ChatsService>;
 
@@ -50,8 +51,15 @@ export class ChatsBridgeService extends Context.Service<
               companionId: companion,
               personaId: p?.id,
               requestId: request,
+              review: input.purpose === 'review',
               atMs: ctx.now(),
             }),
+          ),
+          // grouped here only, as it opens: a chat its owner moves stays where they put it
+          Effect.tap((threadId) =>
+            input.purpose === 'review'
+              ? Effect.flatMap(chats.reviews(), (beside) => joinReviews(ctx.t3.client(), threadId, beside))
+              : Effect.void,
           ),
         );
       return chats.granting(open);

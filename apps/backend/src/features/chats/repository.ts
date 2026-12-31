@@ -1,10 +1,12 @@
 // runs.db's chats rows: reads and writes only.
-import { eq, sql } from 'drizzle-orm';
+import { desc, eq, sql } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
 import { Database } from '@/core/database.ts';
 import { chats, type Chat } from './schema.ts';
 
 export type NewChat = typeof chats.$inferInsert;
+
+const REVIEWS_BESIDE = 200; // review chats looked at for the group they are in
 
 export class ChatsRepository extends Context.Service<
   ChatsRepository,
@@ -18,6 +20,8 @@ export class ChatsRepository extends Context.Service<
     readonly setCompanion: (threadId: string, companionId: string) => Effect.Effect<void>;
     readonly forgetRequest: (requestId: string) => Effect.Effect<void>;
     readonly archive: (threadId: string, atMs: number) => Effect.Effect<void>;
+    // the newest review chats' threads, a run's own and a companion's
+    readonly reviews: () => Effect.Effect<string[]>;
     // the Docket issue of the run the chat is bound to (its dispatch's identifier, and its title while the dispatch holds
     // it), or undefined for a chat no run holds
     readonly issueOf: (threadId: string) => Effect.Effect<{ identifier: string; title: string } | undefined>;
@@ -46,6 +50,17 @@ export class ChatsRepository extends Context.Service<
         Effect.sync(() => db.update(chats).set({ requestId: null }).where(eq(chats.requestId, requestId)).run()),
       archive: (threadId, atMs) =>
         Effect.sync(() => db.update(chats).set({ archivedMs: atMs }).where(eq(chats.threadId, threadId)).run()),
+      reviews: () =>
+        Effect.sync(() =>
+          db
+            .select({ threadId: chats.threadId })
+            .from(chats)
+            .where(eq(chats.purpose, 'review'))
+            .orderBy(desc(chats.createdMs))
+            .limit(REVIEWS_BESIDE)
+            .all()
+            .map((row) => row.threadId),
+        ),
       // the runs table is the runs feature's: read here by name, as the chats' bindings read its stage
       issueOf: (threadId) =>
         Effect.sync(() => {

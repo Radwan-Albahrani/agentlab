@@ -6,6 +6,7 @@ import { PR_OPEN } from '@agentlab/core/runtime';
 import { DAY_MS } from '@agentlab/platform/utils/time';
 import { T3Refused } from '@agentlab/t3';
 import type { T3Chat } from '@agentlab/t3';
+import { eq } from 'drizzle-orm';
 import { Effect, Layer } from 'effect';
 import { AgentCtx } from '#backend/src/core/agent-ctx.ts';
 import { Database, MIGRATIONS } from '#backend/src/core/database.ts';
@@ -141,6 +142,8 @@ test('runs.db and T3 tell the kinds apart, and a chat that fits several is the f
     ['run', 'work'],
   ] as const;
   for (const [threadId, purpose] of rows) w.db.insert(chats).values({ threadId, purpose, createdMs: old }).run();
+  // a companion's review chat is kept as its other chats are, once the companion no longer names it
+  w.db.update(chats).set({ purpose: 'review' }).where(eq(chats.threadId, 'task')).run();
   // a check chat that is also a companion's task is a watch's
   w.db.insert(chats).values({ threadId: 'check chat', purpose: 'bridge', createdMs: old }).run();
   w.db.insert(watchCheckChats).values({ thread: 'check chat', opened: old, tools: {} }).run();

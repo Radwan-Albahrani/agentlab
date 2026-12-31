@@ -25,6 +25,7 @@ export const StartInput = z.object({
   companion: z.string().optional(), // its name: the chat gets this companion's Docket tools and role
   tier: z.preprocess(tierOfStored, z.enum(['default', 'leafy', ...TIERS])).default('default'), // default: T3's default model; leafy: the owner's tier for tasks
   effort: Effort.optional(), // the chat's reasoning effort; the model's own default when left out
+  purpose: z.enum(['review']).optional(), // what the chat is for: a review's joins the other reviews' group
 });
 
 // T3's delivery of a sent message: 'queued' when the chat reads it only after its current step ends
