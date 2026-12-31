@@ -449,6 +449,18 @@ describe("the distro's disk: capped at the budget, compacted by the boot task", 
     expect(wslhost.watchdogState('blocked 0')).toEqual({ state: 'blocked', misses: 0 });
   });
 
+  test('a boot task still running an older script gets its beat from the watchdog, and the new script at the next start', () => {
+    const watchdog = readFileSync(join(REPO, 'host', 'wsl', 'watchdog.ps1'), 'utf8');
+    const answered = watchdog.slice(watchdog.indexOf("if ($answer -eq 'answered')"));
+    expect(answered.slice(0, answered.indexOf('exit 0'))).toContain('if (-not (Test-Beat)) { Start-Beat }');
+    const session = `'"while echo .; do sleep 5; done"'`;
+    expect(watchdog).toContain(session);
+    expect(boot()).toContain(session);
+    const loop = boot().slice(boot().indexOf('while ($true) {'));
+    expect(loop.indexOf('-File $PSCommandPath')).toBeGreaterThan(0);
+    expect(loop.indexOf('-File $PSCommandPath')).toBeLessThan(loop.indexOf('if (Start-Distro)'));
+  });
+
   test('a compaction trims, shuts WSL down, compacts, records the result and starts it all again', () => {
     const text = boot();
     const compact = text.slice(text.indexOf('function Compress-DistroDisk'));
