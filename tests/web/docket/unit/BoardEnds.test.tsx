@@ -7,7 +7,7 @@ import { AskProvider } from '@agentlab/ui';
 import { Toasts } from '#packages/ui/src/chrome.tsx';
 import { deleteLines, namesBoard } from '@/features/docket/utils/docket';
 import { FeedbackBridge } from '@/app/shell/feedback';
-import { ArchivedBoards, DeleteBoard } from '@/features/docket/screens/BoardEnds';
+import { ArchivedBoards, DeleteBoard, RenameBoard } from '@/features/docket/screens/BoardEnds';
 
 const board = { linear: false, agents: false };
 const ENG: DocketArchivedBoard = {
@@ -90,6 +90,29 @@ afterEach(() => {
 });
 
 const address = () => screen.getByRole('status', { name: 'Address' }).textContent;
+
+describe('renaming a board', () => {
+  it('saves a new name, never an empty or the same one', async () => {
+    const posted = docket();
+    const closed = vi.fn<() => void>();
+    show(<RenameBoard board={ENG} open onClose={closed} />);
+    const sheet = await screen.findByRole('dialog', { name: 'Rename board' });
+    const name = within(sheet).getByRole('textbox', { name: 'Board name' });
+    const save = within(sheet).getByRole('button', { name: 'Save' });
+    expect(name).toHaveProperty('value', 'Engineering');
+    expect(save).toHaveProperty('disabled', true);
+    await userEvent.clear(name);
+    expect(save).toHaveProperty('disabled', true);
+    await userEvent.type(name, ' Platform ');
+    await userEvent.click(save);
+    await waitFor(() => {
+      expect(posted).toEqual([{ path: '/api/docket/edit-board', body: { board: 'b1', name: 'Platform' } }]);
+    });
+    await waitFor(() => {
+      expect(closed).toHaveBeenCalledTimes(1);
+    });
+  });
+});
 
 describe('deleting a board', () => {
   it('says what goes, and Linear keeps its side', () => {

@@ -1,4 +1,4 @@
-// How a board ends, for its owners: archived (off everyone's boards until an owner restores it) or deleted for good
+// What its owners do to a board from its menu: renamed; archived (off everyone's boards until an owner restores it) or deleted for good
 // once its key is typed; and the archived boards they own, to restore or delete.
 
 import { useState } from 'react';
@@ -12,7 +12,19 @@ import type {
 import { deleteLines, namesBoard } from '@/features/docket/utils/docket';
 import { useFeedback } from '@/shared/hooks/feedback';
 import { plural } from '@/shared/utils/format';
-import { BoardTile, EmptyState, Group, Icon, Row, PageSheet, RowMenu, TypedConfirm } from '@agentlab/ui';
+import {
+  BoardTile,
+  EmptyState,
+  FieldNote,
+  FormSheet,
+  Group,
+  Icon,
+  Row,
+  PageSheet,
+  RowMenu,
+  TextField,
+  TypedConfirm,
+} from '@agentlab/ui';
 
 /** The board a delete asks about; `issues` when known. */
 export interface Doomed {
@@ -31,6 +43,58 @@ export const doomedOf = ({ board }: DocketBoard): Doomed => ({
   kind: board.kind,
   linear: board.linear.state !== 'off',
 });
+
+/** Rename board…: its name in a field; its key, and so its links, stay. */
+export function RenameBoard({
+  board,
+  open,
+  onClose,
+}: {
+  board: { id: string; key: string; name: string };
+  open: boolean;
+  onClose: () => void;
+}) {
+  const act = useDocketAct(board.key);
+  const [name, setName] = useState(board.name);
+  const [busy, setBusy] = useState(false);
+  const [wasOpen, setWasOpen] = useState(open);
+  // each time it opens it starts from the name now
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setName(board.name);
+  }
+  const typed = name.trim();
+  return (
+    <FormSheet
+      open={open}
+      onOpenChange={(o) => {
+        if (!o) onClose();
+      }}
+      title="Rename board"
+      submit="Save"
+      canSubmit={typed !== '' && typed !== board.name}
+      busy={busy}
+      onSubmit={() => {
+        setBusy(true);
+        void act('edit-board', { board: board.id, name: typed }).then((reply) => {
+          setBusy(false);
+          if (reply) onClose();
+        });
+      }}
+    >
+      <TextField
+        aria-label="Board name"
+        placeholder="Engineering"
+        maxLength={60}
+        value={name}
+        onChange={(e) => {
+          setName(e.target.value);
+        }}
+      />
+      <FieldNote>{`Its issues stay ${board.key}-1, ${board.key}-2…`}</FieldNote>
+    </FormSheet>
+  );
+}
 
 /** Archive board…: asks, archives, and goes to Docket's first board. */
 export function useArchiveBoard(): (b: { id: string; name: string }) => Promise<void> {

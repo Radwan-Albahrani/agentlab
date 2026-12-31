@@ -507,6 +507,44 @@ test('archive: Undo brings it back at once @one-theme', async ({ page }) => {
   await expect(toast(page, 'ENG-8 is back.')).toBeVisible();
 });
 
+test('rename a board from its menu: its title changes, its links stay', async ({ page, browser }, info) => {
+  const errors = await fresh(page);
+  const asked = page.getByRole('dialog', { name: 'Rename board' });
+  const name = asked.getByRole('textbox', { name: 'Board name' });
+  const save = asked.getByRole('button', { name: 'Save', exact: true });
+  for (const width of [390, 320, 1440]) {
+    await page.setViewportSize({ width, height: width < 700 ? 844 : 900 });
+    await open(page, undefined, '/docket/ENG');
+    await more(page, 'Rename board…');
+    await expect(name).toHaveValue('Engineering');
+    await expect(save).toBeDisabled();
+    await name.fill('Platform');
+    await expect(save).toBeEnabled();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if (shots)
+      await page.screenshot({
+        path: `${shots}/rename-board-${width}-${info.project.name}.png`,
+        animations: 'disabled',
+      });
+    await asked.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(asked).toHaveCount(0);
+  }
+  await more(page, 'Rename board…');
+  await name.fill('Platform');
+  await save.click();
+  await expect(asked).toHaveCount(0);
+  await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toHaveText('Platform');
+  await expect(page).toHaveURL(/\/docket\/ENG$/);
+  // a member can't
+  const them = await asSara(browser);
+  await open(them.page, undefined, '/docket/ENG');
+  await them.page.getByRole('toolbar', { name: 'Actions' }).getByRole('button', { name: 'More', exact: true }).click();
+  await expect(them.page.getByRole('menuitem', { name: 'Board settings' })).toBeVisible();
+  await expect(them.page.getByRole('menuitem', { name: 'Rename board…' })).toHaveCount(0);
+  await them.context.close();
+  expect(errors).toEqual([]);
+});
+
 test('delete a board from its menu: it says what goes, and goes once its key is typed @one-theme', async ({ page }) => {
   const errors = await fresh(page);
   await open(page, 'List');
