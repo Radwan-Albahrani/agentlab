@@ -429,8 +429,9 @@ describe('the bridge', () => {
     const mcp = fakeT3Mcp(tools);
     stops.push(mcp.stop);
     const bridge = await bridged(ctx, mcp);
-    const start = (requestId: string, extra: Record<string, unknown> = { purpose: 'review' }) =>
-      bridge.post('/api/t3/start', { requestId, message: 'Review acme/api#7', ...extra });
+    // `purpose` null: the start of a companion that says none
+    const start = (requestId: string, purpose: 'review' | null = 'review') =>
+      bridge.post('/api/t3/start', { requestId, message: 'Review acme/api#7', ...(purpose && { purpose }) });
     const grouped = () => mcp.calls.filter((c) => c.tool === 'thread.group.set').map((c) => c.arguments);
     const purposes = () =>
       bridge.db
@@ -451,7 +452,7 @@ describe('the bridge', () => {
     await start('r1');
     await post('/api/t3/settle', { thread: 't1' });
     await post('/api/t3/unsettle', { thread: 't1' });
-    expect((await start('r2', {})).body).toEqual({ threadId: 't2' });
+    expect((await start('r2', null)).body).toEqual({ threadId: 't2' });
     await Bun.sleep(100);
     expect(grouped()).toHaveLength(1);
     expect(purposes()).toEqual([
