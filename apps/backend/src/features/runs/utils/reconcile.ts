@@ -688,7 +688,7 @@ function handedOver(
       };
       if (!named) {
         const result = work.result;
-        yield* event({ type: 'finished' }, { detail: `Done without a pull request.${moved}` }, (f) => {
+        yield* event({ type: 'finished' }, { detail: `No pull request needed.${moved}` }, (f) => {
           prove(f);
           Object.assign(f, { result, noPr: true, handed: 'complete', moved: work.moved, note: '', talk: false });
         });

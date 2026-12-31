@@ -951,7 +951,7 @@ const steps = stylex.create({
   list: {
     display: 'grid',
     gridAutoFlow: 'column',
-    gridAutoColumns: 'minmax(0, 1fr)',
+    gridAutoColumns: 'minmax(max-content, 1fr)', // equal, and no name cut where six share a small phone
     gap: space.xs,
     margin: 0,
     padding: 0,

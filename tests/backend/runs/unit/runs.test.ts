@@ -516,7 +516,7 @@ describe('a run that ends without a pull request', () => {
       seq: 40,
       stage: 'done' as const,
       atMs: w.clock.now + 1,
-      detail: 'Done without a pull request.',
+      detail: 'No pull request needed.',
       noPr: true,
       result: 'Filed ACME-12.',
       doneWhen,

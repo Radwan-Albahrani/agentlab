@@ -769,7 +769,7 @@ for (const phone of [false, true]) {
     await say({
       issue: 'ENG-8',
       stage: 'done',
-      detail: 'Done without a pull request.',
+      detail: 'No pull request needed.',
       noPr: true,
       result: 'Filed **ACME-12** with the steps to reproduce, the logs and what was ruled out.',
       doneWhen: [FILED, { text: LINKED, met: 'Added under Links' }],
