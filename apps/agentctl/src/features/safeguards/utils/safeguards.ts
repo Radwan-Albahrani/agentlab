@@ -7,6 +7,7 @@
 import { AGENT_STACK } from '@agentlab/platform/cluster';
 import { stallFile } from '@agentlab/core/stall-rules';
 import type { Cluster } from '@/core/config.ts';
+import { sizeBytes } from '@/core/util.ts';
 
 export const files = {
   script: '/usr/local/sbin/agentlab-autoheal',
@@ -38,7 +39,14 @@ export const files = {
   handService: '/etc/systemd/system/homelab-autoheal.service',
   handScript: '/usr/local/sbin/homelab-autoheal',
   handReserve: '/etc/systemd/system.control/system.slice.d/50-MemoryLow.conf', // `systemctl set-property`'s
-  handSliceWeight: '/etc/systemd/system.control/agentlab.slice.d/50-CPUWeight.conf',
+  hostAgentReserve: '/etc/systemd/system/agentlab-host-agent.service.d/50-agentlab-memory-low.conf',
+  // `set-property`'s drop-ins (kept and --runtime) for what agentlab's units say themselves, which they would outrank
+  handProperties: ['/etc', '/run'].flatMap((root) => [
+    ...['CPUWeight', 'CPUQuota', 'AllowedCPUs'].map(
+      (p) => `${root}/systemd/system.control/agentlab.slice.d/50-${p}.conf`,
+    ),
+    `${root}/systemd/system.control/agentlab-host-agent.service.d/50-MemoryLow.conf`,
+  ]),
   handZramService: '/etc/systemd/system/homelab-zram.service',
   handZramScript: '/usr/local/sbin/homelab-zram',
   handTrimTimer: '/etc/systemd/system/homelab-cache-trim.timer',
@@ -136,6 +144,20 @@ export function reserve(): string {
     '# agents (agentlab.slice) are squeezed. Written by agentctl apply.',
     '[Slice]',
     `MemoryLow=${SYSTEM_RESERVE}`,
+    '',
+  ].join('\n');
+}
+
+// The host agent's MemoryLow, so its T3 stays in memory while jobs fill the pool: an eighth of the pool, at most 2 GiB.
+export function hostAgentReserveBytes(cfg: { limits: Pick<Cluster['limits'], 'total_memory'> }): number {
+  return Math.floor(Math.min(sizeBytes(cfg.limits.total_memory) / 8, 2 * 2 ** 30) / 2 ** 20) * 2 ** 20;
+}
+
+export function hostAgentReserve(cfg: { limits: Pick<Cluster['limits'], 'total_memory'> }): string {
+  return [
+    "# agentlab: the host agent's T3 keeps this much memory while jobs fill the pool. Written by agentctl apply.",
+    '[Service]',
+    `MemoryLow=${hostAgentReserveBytes(cfg)}`,
     '',
   ].join('\n');
 }

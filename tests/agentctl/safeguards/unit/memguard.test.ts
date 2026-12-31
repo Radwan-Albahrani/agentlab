@@ -24,11 +24,12 @@ interface Process {
   env?: string[];
   start?: number;
   state?: string;
+  nice?: number;
 }
 
-function stat({ pid, sid, comm = 'bun', start = 1000 + pid, state = 'S' }: Process): string {
-  // state ppid pgrp session ... starttime (field 22)
-  return `${pid} (${comm}) ${state} 1 ${sid} ${sid} ${'0 '.repeat(15)}${start} 0 0\n`;
+function stat({ pid, sid, comm = 'bun', start = 1000 + pid, state = 'S', nice = 0 }: Process): string {
+  // state ppid pgrp session ... niceness (field 19) ... starttime (field 22)
+  return `${pid} (${comm}) ${state} 1 ${sid} ${sid} ${'0 '.repeat(12)}${nice} 0 0 ${start} 0 0\n`;
 }
 
 function addProcess(p: Process, group = AGENT): void {
@@ -442,4 +443,130 @@ test('the recorded command names the program and script or task, never other arg
   for (const [i, [argv]] of cases.entries()) addProcess({ pid: 10 + i, sid: 10 + i, argv });
   const out = run(`for p in ${cases.map((_, i) => 10 + i).join(' ')}; do command_of $p; echo "$command"; done`);
   expect(out.trim().split('\n')).toEqual(cases.map(([, want]) => want));
+});
+
+describe('keeping T3 apart from the jobs', () => {
+  // What the kernel does for the script: a new cgroup has its files, a move takes the pid from where it was
+  const kernel = `
+    mkdir() { command mkdir "$1" && echo max >"$1/memory.max" && echo 0 >"$1/memory.low" && : >"$1/cgroup.procs"; }
+    rmdir() { rm -r "$@"; }
+    move() {
+      [[ -d $PROC/$1 ]] || return 0
+      local file line left
+      for file in "$SLICE"/docker-*/cgroup.procs "$SLICE"/docker-*/*/cgroup.procs; do
+        left=()
+        while read -r line; do [[ $line == "$1" ]] || left+=("$line"); done <"$file"
+        { ((\${#left[@]} == 0)) || printf '%s\\n' "\${left[@]}"; } >"$file"
+      done
+      echo "$1" >>"$2/cgroup.procs"
+    }
+    enable_memory() { echo memory >"$1/cgroup.subtree_control"; }
+  `;
+  const keep = (name = AGENT): string => join(cg(name), 'agentlab-keep');
+  const jobs = (name = AGENT): string => join(cg(name), 'agentlab-jobs');
+  const pidsIn = (dir: string): number[] =>
+    readFileSync(join(dir, 'cgroup.procs'), 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map(Number)
+      .sort((a, b) => a - b);
+  const file = (path: string): string => readFileSync(path, 'utf8').trim();
+
+  function container(name = AGENT, max = 18 * GIB, env = ['AGENT_ID=sara']): void {
+    group(name, { max });
+    writeFileSync(join(cg(name), 'cgroup.controllers'), 'cpuset cpu io memory pids\n');
+    writeFileSync(join(cg(name), 'cgroup.subtree_control'), '\n');
+    addProcess({ pid: 100, sid: 100, comm: 'supervisord', env }, name);
+  }
+
+  test('an agent is split: niced processes are jobs, never T3 or Claude; its memory is reserved', () => {
+    container();
+    addProcess({ pid: 101, sid: 101, comm: 't3' });
+    addProcess({ pid: 102, sid: 102, comm: 'claude', nice: 10 }); // started in a terminal
+    addProcess({ pid: 103, sid: 103, comm: '2.1.5', nice: 10, argv: ['/home/a/.local/share/claude/versions/2.1.5'] });
+    addProcess({ pid: 104, sid: 104, comm: 'bun' }); // agentlab's programs run at 0
+    addProcess({ pid: 110, sid: 110, comm: 'bash', nice: 19 });
+    addProcess({ pid: 111, sid: 111, comm: 'ttyd', nice: 10 });
+    addProcess({ pid: 112, sid: 112, comm: 'dockerd', nice: 19 });
+
+    expect(run(`${kernel} keep_apart`)).toContain(`split ${AGENT}`);
+    expect(pidsIn(keep())).toEqual([100, 101, 102, 103, 104]);
+    expect(pidsIn(jobs())).toEqual([110, 111, 112]);
+    expect(pidsIn(cg())).toEqual([]);
+    expect(file(join(cg(), 'memory.low'))).toBe(String(4 * GIB));
+    expect(file(join(keep(), 'memory.low'))).toBe(String(4 * GIB));
+    // both see the container's limit, which programs size themselves by
+    expect([file(join(keep(), 'memory.max')), file(join(jobs(), 'memory.max'))]).toEqual([
+      String(18 * GIB),
+      String(18 * GIB),
+    ]);
+    // a shell niced since goes too
+    addProcess({ pid: 120, sid: 120, comm: 'bash', nice: 14 }, `${AGENT}/agentlab-keep`);
+    run(`${kernel} keep_apart`);
+    expect(pidsIn(jobs())).toEqual([110, 111, 112, 120]);
+  });
+
+  test('a small agent keeps a quarter; a container that is no agent is left alone', () => {
+    container('docker-small.scope', 2 * GIB);
+    group('docker-other.scope');
+    addProcess({ pid: 200, sid: 200, nice: 19 }, 'docker-other.scope');
+    run(`${kernel} keep_apart`);
+    expect(file(join(keep('docker-small.scope'), 'memory.low'))).toBe(String(GIB / 2));
+    expect(existsSync(keep('docker-other.scope'))).toBe(false);
+  });
+
+  test('a process that is gone is passed over', () => {
+    container();
+    writeFileSync(join(cg(), 'cgroup.procs'), '999\n', { flag: 'a' }); // no /proc entry
+    run(`${kernel} keep_apart`);
+    expect(pidsIn(keep())).toEqual([100]);
+  });
+
+  test('a process is read on its first looks, and everyone’s again once a minute', () => {
+    container();
+    addProcess({ pid: 101, sid: 101, comm: 'bash' });
+    const renice = `echo '101 (bash) S 1 101 101 ${'0 '.repeat(12)}19 0 0 1101 0 0' >"$PROC/101/stat"`;
+    const moved = `${kernel} for i in {1..5}; do keep_apart; done; ${renice}; keep_apart; cat "$SLICE/${AGENT}/agentlab-jobs/cgroup.procs"`;
+    expect(run(moved)).not.toContain('101\n');
+    expect(
+      run(`${kernel} for i in {1..60}; do keep_apart; done; cat "$SLICE/${AGENT}/agentlab-jobs/cgroup.procs"`),
+    ).toContain('101');
+  });
+
+  test('a restarted container, unsplit again, is split again', () => {
+    container();
+    run(`${kernel} keep_apart`);
+    rmSync(cg(), { recursive: true });
+    rmSync(join(proc(), '100'), { recursive: true });
+    container();
+    expect(run(`${kernel} keep_apart`)).toContain(`split ${AGENT}`);
+    expect(pidsIn(keep())).toEqual([100]);
+  });
+
+  test('a split that fails leaves the container as it was, is said once and not tried for ever', () => {
+    container();
+    const failing = `${kernel} enable_memory() { echo tried; return 1; }; for i in {1..6}; do keep_apart; done`;
+    const out = run(failing);
+    expect(out.match(/tried/g)).toHaveLength(9); // 3 looks of 3 rounds
+    expect(out.match(/can't split/g)).toHaveLength(1);
+    expect(existsSync(keep())).toBe(false);
+    expect(pidsIn(cg())).toEqual([100]);
+  });
+
+  test('cgroups someone else made in it, or no memory controller: never split', () => {
+    container();
+    mkdirSync(join(cg(), 'init.scope'));
+    container('docker-v1.scope');
+    writeFileSync(join(cg('docker-v1.scope'), 'cgroup.controllers'), 'cpu pids\n');
+    run(`${kernel} keep_apart`);
+    expect([existsSync(keep()), existsSync(keep('docker-v1.scope'))]).toEqual([false, false]);
+  });
+
+  test('a kill that needs room raises the halves too, and puts them back', () => {
+    container();
+    run(`${kernel} keep_apart`);
+    const out = run(`lift_limit "$SLICE/${AGENT}"; cat "$SLICE/${AGENT}/agentlab-jobs/memory.max"; restore_limit`);
+    expect(out).toContain(String(21 * GIB));
+    expect(file(join(jobs(), 'memory.max'))).toBe(String(18 * GIB));
+  });
 });

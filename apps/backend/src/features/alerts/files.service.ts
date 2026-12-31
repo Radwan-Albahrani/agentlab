@@ -29,6 +29,9 @@ import {
 } from './utils/alerts.ts';
 import { killsOf, type JobKill } from './utils/job-kills.ts';
 
+// The two cgroups the memory guard splits an agent's container into
+const SPLIT_HALF = /^agentlab-(keep|jobs)$/;
+
 export interface AlertsFiles {
   // the host's memory and pressure; null when /proc/meminfo can't be read
   readonly memory: Effect.Effect<MemorySample | null>;
@@ -63,7 +66,8 @@ export class AlertsFilesService extends Context.Service<AlertsFilesService, Aler
         let children: string[];
         try {
           children = readdirSync(dir, { withFileTypes: true })
-            .filter((d) => d.isDirectory())
+            // the two halves of a split agent container are no cgroups of their own: the container is the one named
+            .filter((d) => d.isDirectory() && !SPLIT_HALF.test(d.name))
             .map((d) => d.name);
         } catch {
           return;

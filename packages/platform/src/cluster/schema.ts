@@ -166,7 +166,7 @@ export const ClusterJson = z.object({
     agent_pids: z.number().int().min(0).default(16384),
     // the memory one job in an agent may use before the memory guard ends it: a size, 'auto' or '0' (no cap)
     job_memory: z.string().default('auto'),
-    // agentlab.slice's CPUWeight (the host's slices have 100), and the CPUs its quota keeps off it for the host
+    // agentlab.slice's CPUWeight (the host's slices have 100), and the CPUs its CPU set leaves to the host
     agents_cpu_weight: z.number().int().default(20),
     host_cpu_reserve: z.string().default('auto'),
     throttle: z.object({

@@ -6,6 +6,9 @@
 # short (over a JOB_MEMORY of a fixed size: always); so is the biggest job of a container that stalls on memory, or of a
 # big one while the whole host stalls.
 #
+# It also splits each agent's container into two cgroups, so the memory reclaimed for jobs is not T3's: agentlab-keep
+# (reserved with memory.low) and agentlab-jobs, where every process niced 10 or more goes, with what it then starts.
+#
 # On WSL it also compacts memory when few 512 KiB blocks are left: every new connection from Windows needs one.
 #
 # It runs when memory is short, so it only uses bash builtins: nothing is forked per process or per check.
@@ -38,9 +41,14 @@ GIB=1073741824
 LIFT=$((3 * GIB))
 WORTH=$((GIB / 2)) # ending a smaller job for a stall gives nothing back
 PAGE=${PAGE:-4096}
+KEEP_MAX=$((4 * GIB)) # the most of an agent's memory reserved for its T3 and chats; else a quarter of its limit
+SPLIT_TRIES=3
+NEW_LOOKS=5       # a process is niced as it starts: its niceness is read on its first looks only
+RECHECK_LOOKS=60  # and everyone's once a minute, for one niced later
 
 shopt -s nullglob extglob
-declare -A strikes=()
+declare -A strikes=() split_tries=() looks=()
+since_recheck=0
 quiet_until=0
 compact_after=0
 compacting=
@@ -53,7 +61,7 @@ nap() {
 
 # ---- reading /proc and cgroups (each answers in variables: no subshells)
 
-# $1 pid: comm, state, sid and start
+# $1 pid: comm, state, sid, niceness and start
 read_stat() {
   local line=
   { IFS= read -r -d '' line <"$PROC/$1/stat"; } 2>/dev/null
@@ -61,7 +69,7 @@ read_stat() {
   comm=${line#*\(} comm=${comm%\)*}
   # shellcheck disable=SC2206 # split on purpose: only numbers and a letter
   local fields=(${line##*\) })
-  state=${fields[0]} sid=${fields[3]} start=${fields[19]}
+  state=${fields[0]} sid=${fields[3]} niceness=${fields[16]} start=${fields[19]}
 }
 
 # $1 pid: whether it is still the process that started at $2, and not a zombie
@@ -149,6 +157,118 @@ protected() {
   { mapfile -d '' -n 2 -t argv <"$PROC/$1/cmdline"; } 2>/dev/null
   # Claude started by its versioned path has the version as its comm
   [[ ${argv[0]} == /opt/agentlab/* || ${argv[0]} == */claude/versions/* || ${argv[1]} == */teamclaude ]]
+}
+
+# ---- T3 apart from the jobs
+
+# $1 pid, $2 a cgroup: moves the process there, unless it is gone
+move() { echo "$1" >"$2/cgroup.procs"; } 2>/dev/null
+
+# $1 a scope: whether cgroups for keep and jobs are on in it
+is_split() {
+  local on=
+  { read -r on <"$1/cgroup.subtree_control"; } 2>/dev/null
+  [[ " $on " == *" memory "* && -d $1/agentlab-jobs ]]
+}
+
+# $1 a scope: whether it is an agent's container, with when its first process started into `born`
+agent_scope() {
+  local pid pair tries=0
+  while read -r pid; do
+    while IFS= read -r -d '' pair; do
+      [[ $pair == AGENT_ID=* ]] && read_stat "$pid" && born=$start && return 0
+    done 2>/dev/null <"$PROC/$pid/environ"
+    ((++tries < 3)) || break # runc's own processes come before the container's
+  done 2>/dev/null <"$1/cgroup.procs"
+  return 1
+}
+
+enable_memory() { echo +memory >"$1/cgroup.subtree_control"; } 2>/dev/null
+
+# $1 a scope: its processes into keep, so memory can be on for keep and jobs; left as it was when that fails.
+# Only the memory controller: with cpu on too, niceness would no longer order T3 against the jobs.
+split() {
+  local controllers='' sub pid pids=() _
+  { read -r controllers <"$1/cgroup.controllers"; } 2>/dev/null
+  [[ " $controllers " == *" memory "* ]] || return 1
+  for sub in "$1"/*/; do
+    [[ $sub == */agentlab-@(keep|jobs)/ ]] || return 1 # something in the container manages its own cgroups
+  done
+  for sub in "$1/agentlab-keep" "$1/agentlab-jobs"; do
+    [[ -d $sub ]] || mkdir "$sub" 2>/dev/null || return 1 # once per container start: the one fork
+  done
+  for _ in 1 2 3; do # a process forked meanwhile is still in the scope, which then refuses
+    mapfile -t pids 2>/dev/null <"$1/cgroup.procs"
+    for pid in "${pids[@]}"; do move "$pid" "$1/agentlab-keep"; done
+    enable_memory "$1" && return 0
+  done
+  mapfile -t pids 2>/dev/null <"$1/agentlab-keep/cgroup.procs"
+  for pid in "${pids[@]}"; do move "$pid" "$1"; done
+  rmdir "$1/agentlab-keep" "$1/agentlab-jobs" 2>/dev/null
+  return 1
+}
+
+# $1 a split scope: what keep is reserved, and both its cgroups under its own limit, which programs size themselves by
+reserve_for() {
+  local file low limit=
+  memory_of "$1"
+  low=$((memory / 4))
+  ((low <= KEEP_MAX)) || low=$KEEP_MAX
+  low=$((low / 1048576 * 1048576))
+  # the scope's too: the slice's reclaim honours a child's only up to its parent's
+  for file in "$1/memory.low" "$1/agentlab-keep/memory.low"; do
+    read_value "$file"
+    [[ $value == "$low" ]] || echo "$low" 2>/dev/null >"$file"
+  done
+  read_value "$1/memory.max"
+  limit=${value:-max}
+  for file in "$1"/agentlab-@(keep|jobs)/memory.max; do
+    read_value "$file"
+    [[ ${value:-max} == "$limit" ]] || echo "$limit" 2>/dev/null >"$file"
+  done
+}
+
+# $1 a split scope: the niced processes in keep are jobs; what they start from then on is born in jobs
+sort_jobs() {
+  local pid pids=() argv
+  mapfile -t pids 2>/dev/null <"$1/agentlab-keep/cgroup.procs"
+  for pid in "${pids[@]}"; do
+    ((${looks[$pid]:-0} < NEW_LOOKS)) || continue
+    ((++looks[$pid]))
+    read_stat "$pid" || continue
+    ((niceness >= 10)) || continue
+    case $comm in
+      init | tini | docker-init | supervisord | claude | codex | t3 | t3-*) continue ;; # also from a terminal
+    esac
+    argv=()
+    { mapfile -d '' -n 1 -t argv <"$PROC/$pid/cmdline"; } 2>/dev/null
+    [[ ${argv[0]} == */claude/versions/* ]] && continue
+    move "$pid" "$1/agentlab-jobs"
+  done
+}
+
+# each agent's container split once it starts (again after a restart), and its new jobs moved
+keep_apart() {
+  local cg born key
+  if ((++since_recheck >= RECHECK_LOOKS)); then
+    since_recheck=0
+    looks=() # also forgets the processes that are gone
+  fi
+  for cg in "$SLICE"/docker-*.scope; do
+    if ! is_split "$cg"; then
+      agent_scope "$cg" || continue
+      key=$cg:$born
+      ((${split_tries[$key]:-0} < SPLIT_TRIES)) || continue
+      if ! split "$cg"; then
+        ((++split_tries[$key] < SPLIT_TRIES)) ||
+          echo "can't split ${cg##*/} into cgroups for T3 and jobs: its memory stays shared"
+        continue
+      fi
+      echo "split ${cg##*/}: T3 and its chats apart from the jobs"
+    fi
+    reserve_for "$cg"
+    sort_jobs "$cg"
+  done
 }
 
 # $1 a cgroup: its jobs, by session id: job_bytes, job_members ("pid:start ...") and job_top (the biggest process)
@@ -274,7 +394,7 @@ restore_limit() {
 lift_limit() {
   local file raised record='' _
   [[ ! -s $STATE/lift ]] || return 0 # one not yet put back: its old values must not be written over
-  for file in "$SLICE/memory.max" "$SLICE/memory.high" "$1/memory.max" "$1/memory.high"; do
+  for file in "$SLICE/memory.max" "$SLICE/memory.high" "$1/memory.max" "$1/memory.high" "$1"/agentlab-*/memory.max; do
     read_value "$file"
     [[ -z $value ]] || record+="$file $value $((value + LIFT))"$'\n'
   done
@@ -423,9 +543,11 @@ main() {
     # a runaway can fill what is left within one interval, so shortness is looked at every second
     for ((i = 1; i < INTERVAL; i++)); do
       nap 1
+      keep_apart
       [[ $JOB_MEMORY != auto ]] || end_over
     done
     nap 1
+    keep_apart
     compact_if_fragmented
     tick
   done

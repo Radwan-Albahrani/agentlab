@@ -494,11 +494,33 @@ export function reserved(reserveText: string, total: number): number {
     : sizeBytes(reserveText);
 }
 
-// agentlab.slice's CPUQuota on a host of `cores` CPUs ('' for none): all but [limits] host_cpu_reserve, at least one CPU.
-// "auto" keeps one CPU for the host where it has 4 or more.
-export function poolCpuQuota(reserveText: string, cores: number): string {
-  const kept = reserveText === 'auto' ? Number(cores >= 4) : Number(reserveText);
-  return kept > 0 ? `${Math.round(Math.max(1, cores - kept) * 100)}%` : '';
+// The CPUs a kernel's list names ("0-2,4"), as in /sys/devices/system/cpu/online.
+export function cpusOf(list: string): number[] {
+  return list
+    .split(',')
+    .filter((part) => part.trim())
+    .flatMap((part) => {
+      const [first = 0, last = first] = part.split('-').map(Number);
+      return Array.from({ length: last - first + 1 }, (_, i) => first + i);
+    });
+}
+
+// CPU numbers, ascending, as the kernel lists them: "0-2,4".
+function cpuList(cpus: readonly number[]): string {
+  const ranges: [number, number][] = [];
+  for (const cpu of cpus) {
+    const last = ranges.at(-1);
+    if (last && cpu === last[1] + 1) last[1] = cpu;
+    else ranges.push([cpu, cpu]);
+  }
+  return ranges.map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`)).join(',');
+}
+
+// agentlab.slice's AllowedCPUs on a host with these CPUs online ('' for all): all but [limits] host_cpu_reserve of them,
+// the highest ones, in whole CPUs (a fraction rounds up) and never all. "auto" keeps one where the host has 4 or more.
+export function poolCpuSet(reserveText: string, online: readonly number[]): string {
+  const kept = reserveText === 'auto' ? Number(online.length >= 4) : Math.ceil(Number(reserveText));
+  return kept > 0 ? cpuList(online.slice(0, Math.max(1, online.length - kept))) : '';
 }
 
 // [limits] total_memory; "auto" is this host's RAM minus host_reserve ("auto": 15% of it, at least 8 GiB)

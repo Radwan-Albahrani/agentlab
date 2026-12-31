@@ -315,6 +315,8 @@ test('jobs get one core fewer than the container may use, a set of their own per
   expect(jobCores('0-5', '500000 100000', 'sara', '--count')).toBe('4\n');
   expect(jobCores('0-5', 'max 100000', 'sara', '--count')).toBe('5\n');
   expect(jobCores('0,2,4,6', '800000 100000', 'sara', '--count')).toBe('3\n');
+  // inside the pool's CPU set, a cap as big as the set still keeps one of its cores free
+  expect(jobCores('0-4', '500000 100000', 'sara', '--count')).toBe('4\n');
   // the same after a restart, another for another agent; taskset's own line is hidden
   const show = ['bash', '-c', `. "${join(IMAGE, 'agent-job-cores')}" && job_core_list && echo "$JOB_CORES"`];
   const of = (id: string): string =>

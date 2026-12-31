@@ -2,12 +2,12 @@
 import { Context, Effect, Layer } from 'effect';
 import { shortName, shortVersion } from '@agentlab/platform/utils/text';
 import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { cpus } from 'node:os';
-import { poolCpuQuota } from '@agentlab/platform/cluster';
-import type { Cluster } from '@/core/config.ts';
+import { cpusOf, poolCpuSet } from '@agentlab/platform/cluster';
+import { ONLINE_CPUS, type Cluster } from '@/core/config.ts';
 import { Lock, type LockApi } from '@/core/lock.ts';
 import { LOCK, sizeBytes, Util, type UtilApi } from '@/core/util.ts';
 import { deps, DepsService, type Deps } from '@/features/deps/index.ts';
+import { hostagent } from '@/features/host-agent/index.ts';
 import { earlyoom, memguard, safeguards as guards, storagegc } from '@/features/safeguards/index.ts';
 import type { Checks } from '@/features/stacks/index.ts';
 import { DoctorProbeService, type DoctorProbe } from './probe.service.ts';
@@ -55,13 +55,13 @@ export class DoctorSafeguardsService extends Context.Service<DoctorSafeguardsSer
         const weight = (yield* probe.read('/sys/fs/cgroup/agentlab.slice/cpu.weight'))?.trim();
         const max = yield* probe.read('/sys/fs/cgroup/agentlab.slice/cpu.max');
         if (!weight || !max) return; // no slice: the `slice` check says so
-        const [quota = '', period = ''] = max.trim().split(' ');
-        const got = quota === 'max' ? '' : `${Math.round((Number(quota) / Number(period)) * 100)}%`;
-        const want = poolCpuQuota(cfg.limits.host_cpu_reserve, cpus().length);
+        const quota = !max.startsWith('max');
+        const got = (yield* probe.read('/sys/fs/cgroup/agentlab.slice/cpuset.cpus'))?.trim() ?? '';
+        const want = poolCpuSet(cfg.limits.host_cpu_reserve, cpusOf((yield* probe.read(ONLINE_CPUS))?.trim() ?? ''));
         c.add(
           'slice-cpu',
-          weight === String(cfg.limits.agents_cpu_weight) && got === want,
-          `agentlab.slice CPU weight ${weight} and quota ${got || 'none'} (wanted ${cfg.limits.agents_cpu_weight}, ${want || 'none'}): the host's services come first`,
+          weight === String(cfg.limits.agents_cpu_weight) && got === want && !quota,
+          `agentlab.slice CPU weight ${weight}, CPUs ${got || 'all'}${quota ? ' and a quota' : ''} (wanted ${cfg.limits.agents_cpu_weight}, ${want || 'all'}, no quota): the host's services come first`,
           'agentctl apply',
           'warning',
         );
@@ -155,6 +155,17 @@ export class DoctorSafeguardsService extends Context.Service<DoctorSafeguardsSer
           'warning',
         );
         yield* sliceCpu(cfg, c);
+        if (cfg.host_agent.enabled) {
+          const low = guards.hostAgentReserveBytes(cfg);
+          const kept = yield* probe.show(hostagent.UNIT, 'MemoryLow');
+          c.add(
+            'host-agent-reserve',
+            kept === String(low),
+            `the host agent's T3 keeps ${Math.round(low / 2 ** 20)} MiB of memory (MemoryLow=${kept || '?'})`,
+            'agentctl apply',
+            'warning',
+          );
+        }
         yield* zram(c);
         yield* diskGuards(cfg, c);
         if (wsl) {

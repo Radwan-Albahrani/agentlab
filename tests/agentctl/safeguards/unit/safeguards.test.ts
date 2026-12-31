@@ -66,9 +66,11 @@ function hostWith(state: { timer: boolean; watchdog?: boolean }) {
     ramBytes: Effect.succeed(32 * 2 ** 30),
     hasWatchdog: Effect.sync(() => state.watchdog ?? true),
   };
-  const files = Object.fromEntries(
-    Object.keys(guards.files).map((key) => [key, join(dir, key)]),
-  ) as typeof guards.files;
+  const single = Object.fromEntries(Object.keys(guards.files).map((key) => [key, join(dir, key)]));
+  const files = {
+    ...(single as unknown as typeof guards.files),
+    handProperties: guards.files.handProperties.map((path) => join(dir, path.replaceAll('/', '_'))),
+  };
   const service = SafeguardsUnitsService.make(util, host, disksWith(util, deployWith()), files);
   return { calls, files, service, plan: (dry: boolean) => new Plan(dry, util) };
 }
@@ -334,7 +336,7 @@ test('apply replaces the hand-made zram and cache trim with its own; the trim on
   await Effect.runPromise(service.ensureZram(plan(false), true));
   await Effect.runPromise(service.ensureCacheTrim(plan(false), true));
   for (const f of Object.entries(files).filter(([k]) => /^hand(Zram|Trim)/.test(k))) {
-    expect(existsSync(f[1])).toBe(false);
+    expect(existsSync(String(f[1]))).toBe(false);
   }
   expect(readFileSync(files.zramScript, 'utf8')).toBe(guards.zramScript(32 * 2 ** 30, true));
   expect(readFileSync(files.trimScript, 'utf8')).toBe(guards.trimScript());
@@ -369,17 +371,35 @@ test('the reservation replaces the set-property drop-in with agentlab’s and ap
   expect(calls).toEqual([]);
 });
 
-test("a set-property CPUWeight on the agents' slice goes, so the unit's own weight applies", async () => {
+test("what set-property left on agentlab's units goes, kept or run time, so their own values apply", async () => {
   const { calls, files, plan, service } = hostWith({ timer: true });
-  await Effect.runPromise(service.ensureSliceWeight(plan(false)));
+  await Effect.runPromise(service.ensureOwnProperties(plan(false)));
   expect(calls).toEqual([]);
-  writeFileSync(files.handSliceWeight, '[Slice]\nCPUWeight=100\n');
-  await Effect.runPromise(service.ensureSliceWeight(plan(true)));
-  expect(existsSync(files.handSliceWeight)).toBe(true);
+  expect(guards.files.handProperties).toContain('/run/systemd/system.control/agentlab.slice.d/50-CPUQuota.conf');
+  expect(guards.files.handProperties).toContain(
+    '/run/systemd/system.control/agentlab-host-agent.service.d/50-MemoryLow.conf',
+  );
+  for (const path of files.handProperties) writeFileSync(path, '[Slice]\n');
+  await Effect.runPromise(service.ensureOwnProperties(plan(true)));
+  expect(files.handProperties.every((path) => existsSync(path))).toBe(true);
   expect(OUT.changes.at(-1)).toMatchObject({ done: false });
-  await Effect.runPromise(service.ensureSliceWeight(plan(false)));
-  expect(existsSync(files.handSliceWeight)).toBe(false);
+  await Effect.runPromise(service.ensureOwnProperties(plan(false)));
+  expect(files.handProperties.some((path) => existsSync(path))).toBe(false);
   expect(calls).toEqual([['systemctl', 'daemon-reload']]);
+});
+
+test('the host agent keeps memory by a drop-in, applied with a reload alone', async () => {
+  const { calls, files, plan, service } = hostWith({ timer: true });
+  const on = { ...resolve(), host_agent: { ...resolve().host_agent, enabled: true } };
+  await Effect.runPromise(service.ensureHostAgentReserve(on, plan(false)));
+  expect(readFileSync(files.hostAgentReserve, 'utf8')).toBe(guards.hostAgentReserve(on));
+  await Effect.runPromise(service.ensureHostAgentReserve(on, plan(false)));
+  expect(calls).toEqual([['systemctl', 'daemon-reload']]);
+  const off = { ...on, host_agent: { ...on.host_agent, enabled: false } };
+  await Effect.runPromise(service.ensureHostAgentReserve(off, plan(false)));
+  expect(existsSync(files.hostAgentReserve)).toBe(false);
+  const bytes = (total_memory: string): number => guards.hostAgentReserveBytes({ limits: { total_memory } });
+  expect([bytes('64g'), bytes('8g')]).toEqual([2 * 2 ** 30, 2 ** 30]);
 });
 
 test('a Linux host gets the watchdog (softdog without a device); WSL is left to the Windows watchdog', async () => {
@@ -407,6 +427,7 @@ test('doctor checks each safeguard and the nightly backups', async () => {
     backups: { enabled: true, keep_days: 14, time: '03:30' },
     storage: { budget: '100G' },
     limits: { job_memory: 'auto', agents_cpu_weight: 20, host_cpu_reserve: '0' },
+    host_agent: { enabled: false },
   } as unknown as Cluster;
   const seen: Record<string, string> = {
     [guards.files.script]: guards.script(c),
@@ -421,6 +442,8 @@ test('doctor checks each safeguard and the nightly backups', async () => {
     '/sys/block/zram0/mm_stat': '283291648 86775968 93200384 0 1572605952 607 111881 365 56587\n',
     '/sys/fs/cgroup/agentlab.slice/cpu.weight': '20\n',
     '/sys/fs/cgroup/agentlab.slice/cpu.max': 'max 100000\n',
+    '/sys/devices/system/cpu/online': '0-5\n',
+    '/sys/fs/cgroup/agentlab.slice/cpuset.cpus': '\n',
   };
   const { safeguards, storage } = doctorWith({
     util: { isRoot: Effect.succeed(true) },

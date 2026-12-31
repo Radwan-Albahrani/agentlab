@@ -4,8 +4,9 @@ Description=agentlab: memory pool for all agents
 
 [Slice]
 # The host's services and SSH come first: a low weight ([limits] agents_cpu_weight) and CPUs kept off (host_cpu_reserve).
+# A CPU set, not a quota: a quota used up by jobs freezes every process in the slice, T3 too.
 CPUWeight=@CPU_WEIGHT@
-CPUQuota=@CPU_QUOTA@
+AllowedCPUs=@CPU_SET@
 MemoryAccounting=yes
 MemoryHigh=@MEMORY_HIGH@
 MemoryMax=@MEMORY_MAX@

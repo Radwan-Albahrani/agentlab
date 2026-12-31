@@ -10,6 +10,7 @@ import { pathExists } from '@/core/files.ts';
 
 const MB = 2 ** 20;
 export const CGROUP = '/sys/fs/cgroup';
+const SPLIT = /(^|\/)agentlab-(keep|jobs)$/;
 
 function strings(v: unknown): string[] {
   return Array.isArray(v) ? v.map(str) : [];
@@ -22,11 +23,13 @@ export function heavyJobs(ctx: Ctx): { running: string[]; waiting: string[] } {
   return { running: strings(status['running']), waiting: strings(status['waiting']) };
 }
 
-// Our cgroup's folder: the container's root (its own cgroup namespace), or the host agent's systemd unit.
+// Our cgroup's folder: the container's root (its own cgroup namespace), or the host agent's systemd unit. In a container
+// the memory guard split (keep and jobs), the whole container is still ours.
 export function ownCgroup(cgroup = CGROUP, procCgroup = '/proc/self/cgroup'): string {
   const line = (readText(procCgroup) ?? '').split('\n').find((l) => l.startsWith('0::'));
   if (line === undefined) return cgroup;
-  let here = normalize(join(cgroup, line.slice(3).trim().replace(/^\/+/, '')));
+  const own = line.slice(3).trim().replace(/^\/+/, '').replace(SPLIT, '');
+  let here = normalize(join(cgroup, own));
   while (here !== cgroup && here.startsWith(cgroup) && !pathExists(join(here, 'memory.current'))) here = dirname(here);
   return here.startsWith(cgroup) ? here : cgroup;
 }
