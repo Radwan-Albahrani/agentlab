@@ -750,12 +750,22 @@ describe('the disk budget and agents disks', () => {
     fake.answer = (cmd) =>
       cmd[1] === 'ps' ? { code: 0, out: 'c-1\n' } : accountsAnswer({ chat: 'newest', own: false });
     const t = Date.now();
-    saveUsage(fake.host.store, { at: t, budget: budgetAt(40, t, diskOf(120 * GB, 0.17 * 120 * GB)) });
     const told = (): { text: string }[] =>
       fake.calls
         .filter((c) => c.cmd.at(-1)?.endsWith('/api/t3/notice'))
         .map((c) => JSON.parse(c.cmd[c.cmd.indexOf('--data-binary') + 1] ?? '{}') as { text: string });
-    const first = await check(fake.host, NO_MEMORY, t);
+    const wsl = (at: number, free: number): Promise<AlertNotice[]> => {
+      saveUsage(fake.host.store, { at, budget: budgetAt(40, at, diskOf(120 * GB, free * 120 * GB)) });
+      return check(fake.host, NO_MEMORY, at);
+    };
+    // the disks are trimmed first: what was read before says nothing yet
+    expect(await wsl(t, 0.17)).toEqual([]);
+    expect(await wsl(t + 15 * SECOND_MS, 0.17)).toEqual([]);
+    expect(told()).toEqual([]);
+    expect(fake.calls.filter((c) => c.cmd.at(-1) === 'agentlab-fstrim.service' && c.cmd[1] === 'start')).toHaveLength(
+      1,
+    );
+    const first = await wsl(t + 10 * MINUTE_MS, 0.17);
     expect(first.map((n) => n.key)).toEqual(['storage:wsl']);
     expect(told()).toHaveLength(2); // both agents, the same look
     for (const { text } of told()) {
@@ -763,8 +773,44 @@ describe('the disk budget and agents disks', () => {
       expect(text).toContain("You have the owner's permission to start deleting right away, without asking.");
       expect(text).toContain('Never delete anything with unsaved work');
     }
-    await check(fake.host, NO_MEMORY, t + 15 * SECOND_MS);
+    await check(fake.host, NO_MEMORY, t + 10 * MINUTE_MS + 15 * SECOND_MS);
     expect(told()).toHaveLength(2); // once per crossing
+  });
+
+  test('a disk about to be full is told at once, before its trim is done', async () => {
+    const fake = storageHost();
+    const t = Date.now();
+    saveUsage(fake.host.store, { at: t, budget: budgetAt(40, t, diskOf(100 * GB, 4 * GB)) });
+    expect((await check(fake.host, NO_MEMORY, t)).map((n) => n.key)).toContain('storage:wsl:block');
+  });
+
+  test('a disk that stays full is trimmed every half hour and keeps its incident', async () => {
+    const fake = storageHost();
+    const t = Date.now();
+    const notices: number[] = [];
+    for (let i = 0; i <= 7; i++) {
+      const at = t + i * 10 * MINUTE_MS;
+      // the look between two measurements sees the old one
+      if (i) notices.push((await check(fake.host, NO_MEMORY, at - SECOND_MS)).length);
+      saveUsage(fake.host.store, { at, budget: budgetAt(40, at, diskOf(100 * GB, 18 * GB)) });
+      notices.push((await check(fake.host, NO_MEMORY, at)).length);
+    }
+    expect(notices.filter(Boolean)).toEqual([1]);
+    expect(load(fake.host).trimmed).toBe(t + 60 * MINUTE_MS);
+  });
+
+  test('a disk that a trim brings back under the level tells nobody', async () => {
+    const fake = storageHost();
+    const t = Date.now();
+    for (const [at, pct] of [
+      [t, 84],
+      [t + 10 * MINUTE_MS, 77],
+    ] as const) {
+      saveUsage(fake.host.store, { at, budget: budgetAt(40, at, diskOf(100 * GB, (100 - pct) * GB)) });
+      expect(await check(fake.host, NO_MEMORY, at)).toEqual([]);
+    }
+    expect(fake.calls.map((c) => c.cmd.at(-1))).toContain('agentlab-fstrim.service');
+    expect(fake.calls.some((c) => c.cmd.at(-1)?.endsWith('/api/t3/notice'))).toBe(false);
   });
 
   test('storage that keeps filling tells the agents again, not while it hovers, and each notice trims the disks', async () => {
@@ -774,20 +820,21 @@ describe('the disk budget and agents disks', () => {
     const t = Date.now();
     const count = (last: string): number => fake.calls.filter((c) => c.cmd.at(-1)?.endsWith(last)).length;
     const got: number[][] = [];
-    for (const [i, pct] of [82, 84, 83, 86, 86, 70, 70].entries()) {
-      const at = t + i * 15 * SECOND_MS;
+    for (const [i, pct] of [82, 82, 84, 83, 86, 86, 70, 70].entries()) {
+      const at = t + i * 3 * MINUTE_MS;
       saveUsage(fake.host.store, { at, budget: budgetAt(40, at, diskOf(100 * GB, (100 - pct) * GB)) });
       const notices = await check(fake.host, NO_MEMORY, at);
       got.push([pct, notices.length, count('/api/t3/notice'), count('agentlab-fstrim.service') / 2]);
     }
     expect(got).toEqual([
-      [82, 1, 2, 1],
-      [84, 0, 2, 1],
-      [83, 0, 2, 1],
-      [86, 0, 4, 1], // both agents again; nothing more is pushed to the owner
-      [86, 0, 4, 1],
-      [70, 1, 4, 2],
-      [70, 0, 4, 2],
+      [82, 0, 0, 1], // trimmed first
+      [82, 1, 2, 2],
+      [84, 0, 2, 2],
+      [83, 0, 2, 2],
+      [86, 0, 4, 2], // both agents again; nothing more is pushed to the owner
+      [86, 0, 4, 2],
+      [70, 1, 4, 3],
+      [70, 0, 4, 3],
     ]);
     expect(load(fake.host).told).toEqual({});
   });
@@ -825,8 +872,10 @@ describe('the disk budget and agents disks', () => {
         .filter((c) => c.cmd.at(-1)?.endsWith('/api/t3/notice'))
         .map((c) => JSON.parse(c.cmd[c.cmd.indexOf('--data-binary') + 1] ?? '{}') as { title: string; chat: string });
     saveUsage(fake.host.store, { at: t, budget: budgetAt(40, t, diskOf(120 * GB, 0.17 * 120 * GB)) });
+    fake.host.store.dump('alerts.json', { ...load(fake.host), trimmed: t - 10 * MINUTE_MS });
     await check(fake.host, NO_MEMORY, t);
     const first = asked();
+    expect(first).toHaveLength(2);
     expect(first.map((a) => [a.title, a.chat])).toEqual(first.map(() => ['Disk 83% full: free space', '']));
     expect(Object.values(load(fake.host).chats)).toEqual(first.map(() => 'fresh'));
     const later = t + 20 * SECOND_MS;
@@ -846,6 +895,7 @@ describe('the disk budget and agents disks', () => {
     const t = Date.now();
     const file = load(fake.host);
     file.chats = { 'sara:storage': 'closed', 'idris:storage': 'closed' };
+    file.trimmed = t - 10 * MINUTE_MS;
     fake.host.store.dump('alerts.json', file);
     saveUsage(fake.host.store, { at: t, budget: budgetAt(40, t, diskOf(120 * GB, 0.17 * 120 * GB)) });
     await check(fake.host, NO_MEMORY, t);

@@ -53,6 +53,7 @@ import {
   type Reading,
   type Who,
   tellsAgain,
+  trimDue,
 } from './utils/alerts.ts';
 import {
   JOB_KEY,
@@ -304,6 +305,10 @@ export class AlertsApplierService extends Context.Service<AlertsApplierService, 
           Effect.sync(() => servicesReadings(containersOf(host.store), file, host.cluster(), at)),
         );
         yield* sense('watchdog', watchdog(file, at));
+        if (trimDue(usageOf(host.store)?.budget?.wsl ?? undefined, file, at)) {
+          file.trimmed = at;
+          yield* Effect.promise(() => startUnit(host.run, TRIM_UNIT));
+        }
         yield* sense(
           'storage',
           Effect.sync(() =>
