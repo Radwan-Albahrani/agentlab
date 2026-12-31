@@ -2,7 +2,7 @@
 import { RESUME_TO_OF, type Resumable, type ResumeTo, type Stage, type StopCause } from '@agentlab/core/docket-model';
 
 // The stages a run is over in (a stopping one still has chats going).
-export const OVER_STAGES: readonly Stage[] = ['stopping', 'stopped', 'failed', 'merged'];
+export const OVER_STAGES: readonly Stage[] = ['stopping', 'stopped', 'failed', 'merged', 'done'];
 
 const STOPPED_BY = 'stopped by ';
 

@@ -10,7 +10,9 @@ export interface Workspace {
   files(folder: string): Promise<string[]>; // the files git tracks there
   holding(folder: string, sha: string, word: string): Promise<string[]>; // the files at a commit that hold the word
   about(folder: string): string; // its README's first lines and its top-level files, for the model
-  checkout(dir: string, since: string): Promise<Checkout | undefined>; // a chat's worktree; undefined: not readable
+  // a chat's worktree; undefined: not readable. offBase: `ahead` counts only its own commits, not ones the default
+  // branch has too (a rebase brings those in)
+  checkout(dir: string, since: string, offBase?: boolean): Promise<Checkout | undefined>;
 }
 
 export interface Checkout {

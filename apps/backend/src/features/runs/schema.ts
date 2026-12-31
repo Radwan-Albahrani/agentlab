@@ -51,7 +51,7 @@ export const runs = sqliteTable(
     index('runs_updated').on(t.updatedMs),
     index('runs_board_updated').on(t.board, t.updatedMs),
     index('runs_issue_key').on(t.issueKey, t.updatedMs, t.runId),
-    index('runs_open').on(t.stage).where(sql.raw(`stage not in ('merged', 'stopped', 'failed')`)),
+    index('runs_open').on(t.stage).where(sql.raw(`stage not in ('merged', 'done', 'stopped', 'failed')`)),
     index('runs_issue').on(t.issueId),
     index('runs_issue_ref').on(t.board, t.identifier),
   ],

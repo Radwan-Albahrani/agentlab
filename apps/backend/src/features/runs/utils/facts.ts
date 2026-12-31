@@ -29,6 +29,13 @@ export const Facts = z.looseObject({
   subIssues: z.array(z.string()), // the later parts' issues, once Docket made them
   handed: z.enum(['', 'complete']), // the work was handed over whole (its plan steps done or moved), so a Resume reviews again
   moved: z.array(z.object({ step: z.number(), issue: z.string(), why: z.string() })), // plan steps the work moved to new issues
+  noPr: z.boolean(), // the plan ends without a pull request
+  result: z.string(), // what a run done without a pull request did or found ('' : none)
+  // the worktree's HEAD when the plan was handed over: commits past it are work of its own ('' : not read)
+  start: z.string(),
+  criteriaAsked: z.boolean(), // its plan's prompt asked for "done_when" (not a run from before, nor a followed one)
+  // what says the issue is done, with the proof of each met ('' : not yet); byMerge: the merge itself meets it
+  doneWhen: z.array(z.object({ text: z.string(), byMerge: z.boolean(), met: z.string() })),
   risk: z.enum(['low', 'normal', 'high']),
   reasons: z.array(z.string()),
   touches: z.array(z.string()),

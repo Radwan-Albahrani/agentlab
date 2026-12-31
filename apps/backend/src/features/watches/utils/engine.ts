@@ -2499,6 +2499,7 @@ async function onward(
       fixFailed(d, w, hit.id, look.ended || 'its run failed');
       return false;
     case 'stopping':
+    case 'done': // a followed run always ends in a pull request, so never this
     case 'stopped': // by the owner, on its card: they know
       dropFix(d, w, hit, look.ended || 'its run was stopped');
       return false;

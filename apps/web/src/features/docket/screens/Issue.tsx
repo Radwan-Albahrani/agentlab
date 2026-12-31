@@ -38,8 +38,7 @@ import {
   RESUME_LABEL,
   roleAtLeast,
   runNote,
-  STEPS,
-  stepOf,
+  stepsOf,
   type BulkValues,
   estimateLabel,
 } from '@/features/docket/utils/docket';
@@ -108,6 +107,7 @@ import { Editor, FORMAT_KEYS, Prose, type EditorHandle, type Upload } from '@/fe
 import { LabelDot, LabelPill, PriorityIcon, StatusMark } from '@/features/docket/components/IssueMarks';
 import { Markdown } from '@/shared/components/Markdown';
 import { RunLine, RunSteps, Waits } from '@/features/docket/components/IssueCard';
+import { DoneWhen } from '@/features/docket/components/DoneWhen';
 import { MergedWork } from './MergedWork';
 import { useShell, type IssuePreset } from '@/shared/hooks/shell';
 import { useBack } from '@/shared/hooks/history';
@@ -886,6 +886,8 @@ function Agent({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; ca
     card.linear.synced === 'error' ? 'Not synced with Linear.' : '',
   ].filter(Boolean);
   const pr = card.pr;
+  const steps = stepsOf(card);
+  const result = pr ? '' : card.result;
   const actions = [
     canEdit && !agent && mine && (
       <Button
@@ -943,7 +945,7 @@ function Agent({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; ca
   ].filter(Boolean);
   return (
     <AgentPanel label="The agent's run" actions={actions.length ? actions : undefined}>
-      <RunSteps names={STEPS} at={stepOf(card)} tone={tone} />
+      <RunSteps names={steps.names} at={steps.at} tone={tone} />
       <Stack gap="tight">
         <Inline gap="sm" wrap>
           {/* a chat being stopped, that would not stop, or a failed run, says so in its run line, not again here */}
@@ -964,6 +966,20 @@ function Agent({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; ca
           </Text>
         )}
         {pr && !wide && <Text variant="footnote" tone="muted">{`Pull request #${pr.number} · ${pr.repo}`}</Text>}
+        {result &&
+          (result.length > NOTE_MAX ? (
+            <>
+              <Text variant="footnote" tone="muted">
+                {clipWords(oneLine(result), NOTE_MAX)}
+              </Text>
+              <Disclosure summary="Full result">
+                <Markdown text={result} board={d.board.id} compact />
+              </Disclosure>
+            </>
+          ) : (
+            <Markdown text={result} board={d.board.id} compact />
+          ))}
+        {card.doneWhen.length > 0 && <DoneWhen criteria={card.doneWhen} board={d.board.id} />}
         {notes.map((n) => (
           <Text key={n} variant="footnote" tone={n === 'Not synced with Linear.' ? 'bad' : 'muted'}>
             {n}

@@ -5,8 +5,10 @@ import { buildCalls } from './builds.ts';
 import {
   Actor,
   Ask,
+  Criterion,
   HANDLE,
   Halt,
+  PLAN_COUNT,
   RESUME_TO,
   Resumable,
   RunWait,
@@ -115,6 +117,13 @@ export const toDocket = {
         climbed: z.string().max(600).optional(), // who asked for the strongest model and why, for the issue's activity
         pr: z.object({ repo: z.string(), number: z.number().int(), url: z.string() }).optional(),
         ask: z.object({ kind: Ask, text: z.string().max(ASK_MAX) }).optional(),
+        // the plan ends without a pull request, what a done run without one did or found, and what says the issue is
+        // done with the proofs so far (none: left as it was)
+        noPr: z.boolean().optional(),
+        result: z.string().max(RUN_TEXT.result).optional(),
+        doneWhen: z.array(Criterion).max(PLAN_COUNT.doneWhen).optional(),
+        // the agent's last word on a finished run, commented on its issue once (the same report again adds nothing)
+        said: z.string().max(20_000).optional(),
         picked: z.string().max(300).optional(), // why the agent picked the repository the run works in
         // a stopped or failed run's chats: halting, halted, or stuck (why: the last try's error)
         halt: z.object({ state: Halt, why: z.string().max(1000) }).optional(),

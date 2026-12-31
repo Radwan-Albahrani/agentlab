@@ -89,6 +89,7 @@ const STAGE_LABEL: Record<DocketStage, string> = {
   merge_ok: 'Ready to merge',
   merging: 'Merging',
   merged: 'Merged',
+  done: 'Done',
   blocked: 'Blocked',
   stopping: 'Stopping…',
   stopped: 'Stopped',
@@ -182,7 +183,7 @@ export function runHeld(c: Queued): 'paused' | 'stuck' | undefined {
 export function stageTone(c: DocketCard): 'info' | 'warn' | 'bad' | 'ok' | 'idle' {
   if (c.waitsOn === 'you') return 'warn';
   if (c.stage === 'failed' || c.waitsOn === 'stuck' || c.halt?.state === 'stuck') return 'bad';
-  if (c.stage === 'merged') return 'ok';
+  if (c.stage === 'merged' || c.stage === 'done') return 'ok';
   return isRunning(c) || isHalting(c) ? 'info' : 'idle';
 }
 
@@ -257,12 +258,24 @@ export function stepOf(c: Pick<DocketCard, 'stage' | 'pr'>): number {
     case 'merging':
       return 4;
     case 'merged':
+    case 'done':
       return 5;
     case null:
       return -1;
     default:
       return c.pr ? 3 : 1;
   }
+}
+
+const NO_PR_STEPS = ['Plan', 'Work', 'Done'] as const;
+
+/** The steps its run goes through and where it is on them: one that ends without a pull request has no review or
+ * merge. */
+export function stepsOf(c: Pick<DocketCard, 'stage' | 'pr' | 'noPr'>): { names: readonly string[]; at: number } {
+  const at = stepOf(c);
+  if (c.pr || (!c.noPr && c.stage !== 'done')) return { names: STEPS, at };
+  // past the work there is only Done; a side stage stays where the work was
+  return { names: NO_PR_STEPS, at: c.stage === 'done' ? NO_PR_STEPS.length : Math.min(at, 1) };
 }
 
 /** How long it has sat in its status, in its largest unit: "3 d", "5 h", "12 min". */

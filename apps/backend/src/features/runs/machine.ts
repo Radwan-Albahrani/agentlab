@@ -68,6 +68,7 @@ export type PipelineEvent =
   | { type: 'steered' } // what its owner said after the hand-over changes the work: the run goes back to it
   | { type: 'went_on' } // the chat asked about handed its file over before its owner answered
   | { type: 'pr_opened' } // the work was handed over whole, with its PR
+  | { type: 'finished' } // the work was handed over whole, with a result and no PR
   | { type: 'handed'; outcome: 'partial' | 'missing'; missing?: string[] } // not whole: sent back, then the owner asked
   | { type: 'review_started' }
   | { type: 'review_fallback' } // the companion refused, was late or was withdrawn: the agent's own review chat does it
@@ -363,6 +364,7 @@ export const pipeline = setup({
       ...watched('working'),
       on: {
         pr_opened: { target: 'pr_open', actions: owe({ effect: 'prReady' }) },
+        finished: { target: 'done' },
         question: QUESTION('working'),
         ...MERGED,
         ...STOPPABLE,
@@ -425,6 +427,7 @@ export const pipeline = setup({
       },
     },
     merged: { type: 'final' },
+    done: { type: 'final' },
     blocked: {
       on: {
         // the owner's answer goes back to where the question came from; after the fix rounds ran out, to a new fix

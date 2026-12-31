@@ -5,6 +5,7 @@ import type { toDocket } from '@agentlab/core/docket-link';
 import type { Handlers } from '@agentlab/platform/rpc/link';
 import { Context, Effect, Layer } from 'effect';
 import { Runner } from '@/core/runner.ts';
+import { saidCommentId } from '@/core/utils/docket-runs.ts';
 import { BoardsAccessService, BoardsService } from '@/features/boards/index.ts';
 import { BuildsDocketController } from '@/features/builds/index.ts';
 import { CommentsEditService } from '@/features/comments/index.ts';
@@ -49,6 +50,19 @@ export class AgentLinkController extends Context.Service<
         yield* comments.comment(who, issue.id, why, '', id);
         yield* edit.moveIssue(who, issue.id, canceled.id);
       });
+    // a finished run's last word, as its agent's comment on the issue; followers hear it with the issue's done notice,
+    // and the same report again finds the comment there
+    const say = (agent: string, runId: string, said: string) =>
+      Effect.gen(function* say() {
+        const ended = views.reported(runId);
+        const issue = ended && (yield* issues.byId(ended.issue));
+        if (!issue) return;
+        const companion = ended.companion ? { companion: ended.companion } : {};
+        const author = { kind: 'agent' as const, agent, ...companion };
+        yield* comments
+          .insertComment(issue, author, said, '', { id: saidCommentId(runId, ended.attempt) })
+          .pipe(Effect.catchTag('CommentRefused', () => Effect.void));
+      });
     return {
       handlers: (agent) => {
         const owner = Effect.flatMap(access.ownerOf(agent), (found) =>
@@ -85,6 +99,7 @@ export class AgentLinkController extends Context.Service<
               Effect.gen(function* reportCall() {
                 const person = yield* owner;
                 yield* runs.report(agent, input);
+                if (input.said) yield* say(agent, input.runId, input.said);
                 if (input.stage === 'stopped' && input.closes) yield* close(agent, person, input.runId, input.closes);
                 return { ok: true as const };
               }),

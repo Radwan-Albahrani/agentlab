@@ -484,6 +484,7 @@ export const PLAN = {
   risk: 'low',
   reasons: ['small'],
   touches: ['app/login.py'],
+  done_when: [{ text: 'The pull request is merged', by_merge: true }],
 };
 export const PR = {
   pr: 'acme/app#12',
@@ -541,6 +542,7 @@ export class World {
   asked: string[] = []; // what the quick model call was asked
   asks: string[] = []; // the review ladder's rungs asked, in order
   trees: Record<string, { head: string; dirty: string[] }> = {}; // a chat's worktree as git shows it, by path
+  unreadable = false; // git reads no worktree
   paused: number | undefined; // a usage limit holds the agent until then (epoch ms)
   ioMs = 0; // real time a unit gets for each second of the clock: real IO (the e2e's socket) needs some
   io = 0; // calls out on real time (the e2e's live T3) not answered yet
@@ -597,6 +599,7 @@ export class World {
         about: (dir) => `  Top level: ${(this.files[dir] ?? []).join(', ')}`,
         holding: () => Promise.resolve([]),
         checkout: (dir, since) => {
+          if (this.unreadable) return Promise.resolve(undefined);
           const tree = this.trees[dir] ?? { head: 'base', dirty: [] };
           return Promise.resolve({ ...tree, ahead: since !== '' && tree.head !== since });
         },

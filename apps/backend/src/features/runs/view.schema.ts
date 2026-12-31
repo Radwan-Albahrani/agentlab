@@ -1,6 +1,7 @@
 // A pipeline run of an issue as its agent last reported it (run_view), and what Docket asks of it (run_requests).
 import {
   Ask,
+  Criterion,
   HaltShown,
   RESUME_TO,
   ReviewSign,
@@ -43,6 +44,9 @@ export const runView = sqliteTable(
     prRepo: text('pr_repo').notNull().default(''),
     prNumber: integer('pr_number').notNull().default(0),
     prUrl: text('pr_url').notNull().default(''), // '' : no pull request
+    noPr: integer('no_pr', { mode: 'boolean' }).notNull().default(false), // its plan ends without one
+    result: text().notNull().default(''), // what a run done without a pull request did or found
+    doneWhen: jsonColumn('done_when', z.array(Criterion)).notNull().default([]),
     askKind: text('ask_kind').$type<'' | Ask>().notNull().default(''),
     askText: text('ask_text').notNull().default(''),
     askMs: integer('ask_ms').notNull().default(0),

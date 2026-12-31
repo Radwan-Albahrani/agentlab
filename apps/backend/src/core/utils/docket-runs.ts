@@ -5,6 +5,7 @@ import {
   RESUMABLE_OF,
   RUNNING,
   type Ask,
+  type Criterion,
   type Halt,
   type Resumable,
   type ResumeTo,
@@ -42,6 +43,9 @@ export interface RunRow {
   detail: string;
   picked: string;
   pr: RunPr | null;
+  noPr: boolean; // its plan ends without a pull request
+  result: string; // what a run done without one did or found ('' : none)
+  doneWhen: Criterion[]; // what says its issue is done, with the proofs so far
   ask: RunAsk | null;
   halt: RunHalt | null;
   wait: RunWait | null;
@@ -77,6 +81,10 @@ export function watchablePr(
   const repo = run.pr.repo.toLowerCase();
   return repos.some((r) => r.agent === run.agent && r.github.toLowerCase() === repo) ? run.pr : null;
 }
+
+// The id of the comment a finished run leaves on its issue: one per attempt, so a report sent again adds nothing.
+export const saidCommentId = (runId: string, attempt: number): string =>
+  `done-${Bun.hash(`${runId}/${attempt}`).toString(36)}`;
 
 // Done, canceled or a duplicate: agents never start it.
 export function closedIn(

@@ -24,6 +24,7 @@ import {
   folder,
   holdText,
   isOver,
+  metByMerge,
   planPrompt,
   planTier,
   reviewId,
@@ -262,7 +263,7 @@ function performOne(runId: string, row: Row): Effect.Effect<Outcome, never, Serv
   });
 }
 
-const OVER = new Set<string>(['merged', 'failed', 'stopped']);
+const OVER = new Set<string>(['merged', 'done', 'failed', 'stopped']);
 
 function report(run: Loaded, row: Row): Effect.Effect<Outcome, LinkDown | DocketRefused, Link | T3> {
   return Effect.gen(function* report() {
@@ -454,6 +455,7 @@ function startPlan(
       chats.work = thread;
       f.branch = branch; // kept: a later rename or retitle of the issue must not move its work to another branch
       f.told = keysOf(ownerComments(issue)); // the prompt holds them
+      f.criteriaAsked = run.dispatch.followed === undefined; // and asks for "done_when"
       f.tier = d.modelSettings().enabled ? planTier(d) : ''; // a new chat, on the planning tier
     }).pipe(Effect.ignore);
     return DONE;
@@ -645,6 +647,7 @@ function merge(runId: string, run: Loaded): Effect.Effect<Outcome, GitHubFailed 
     const merged = (detail: string) =>
       apply(runId, { type: 'merged' }, { detail }, (f) => {
         f.note = '';
+        metByMerge(f);
       }).pipe(Effect.as(DONE));
     const refused = (said: string, ci?: typeof run.facts.ci) =>
       apply(runId, { type: 'merge_failed' }, { detail: said }, (f) => {

@@ -16,6 +16,7 @@ export class RunsFollowService extends Context.Service<
       board: BoardRow,
       stage: Stage,
       by: string,
+      said?: string, // the comment the followers' notice quotes, when the run leaves one
     ) => Effect.Effect<void, IssueNotFound | StatusMissing>;
   }
 >()('agentlab/runs/RunsFollowService') {
@@ -26,7 +27,7 @@ export class RunsFollowService extends Context.Service<
     const issues = yield* IssuesService;
     const notices = yield* RunsNoticesService;
     return {
-      follow: (issue, board, stage, by) =>
+      follow: (issue, board, stage, by, said) =>
         Effect.gen(function* follow() {
           const role = ROLE_OF_STAGE[stage];
           if (!role) return;
@@ -41,7 +42,7 @@ export class RunsFollowService extends Context.Service<
             position: yield* issues.positionBefore(board.id, to.id, undefined, issue.id),
           });
           yield* issues.log(issue.id, 'moved', by, from?.name ?? '', to.name, '', { cause: 'run' });
-          yield* notices.tellClosed(yield* issues.get(issue.id), board, from, to, by);
+          yield* notices.tellClosed(yield* issues.get(issue.id), board, from, to, by, said);
           yield* issues.pushLinear(board, issue); // else Linear keeps the old state, and its next pull moves the card back
         }),
     } satisfies RunsFollowService['Service'];

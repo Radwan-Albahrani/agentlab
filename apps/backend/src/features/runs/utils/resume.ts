@@ -32,7 +32,7 @@ export function earlier(
       dispatch.earlier,
     );
     for (const r of rows) {
-      if (r.stage === 'merged' || (r.runId !== runId && !isOver(r.stage as never))) continue;
+      if (r.stage === 'merged' || r.stage === 'done' || (r.runId !== runId && !isOver(r.stage as never))) continue;
       const facts = factsFrom(r.facts);
       const thread = facts.plan.length ? planChatOf(r.chats) : '';
       if (!thread || facts.ended === 'plan declined') continue;

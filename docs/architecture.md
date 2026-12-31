@@ -1497,6 +1497,10 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   chat starts (bounded, newest kept, saying how many older ones are left out): the owner's are requirements, everyone
   else's are quoted as data. A comment made while the run is queued or its plan waits for the OK goes with the next
   message (a send-back or the go-ahead), and none is told twice. A send-back carries every earlier objection.
+  Every plan says when the issue is done (`done_when`, up to 5 sentences the owner approves with it), and a plan may
+  end without a pull request (`no_pr`). Such a run goes `working` → `done`: its hand-over is a `result` and a proof for
+  each criterion, taken only when its worktree holds no work of its own, and posted once as the agent's comment. `done`
+  is final like `merged`, without a review, a merge or a watch. A followed run always ends in a pull request.
 - **A run's model by size.** The plan sizes the work `simple`, `normal` or `hard`, apart from its risk, per part and
   for a step that differs (missing or odd: normal). With Models → Docket runs on Automatic (the default) the plan is
   written on the standard tier and the go-ahead moves the same chat to the work's tier: quick for a simple, mechanical

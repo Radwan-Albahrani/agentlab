@@ -35,7 +35,8 @@ describe('a long plan', () => {
       { title: 'Check', steps: [1] },
       { title: 'Rows', steps: [2] },
     ];
-    w.hand('t1', 'card.json', { plan: [STEP, LATER], risk: 'low', reasons: [REASON], touches: [], parts });
+    const done_when = [{ text: 'The pull request is merged', by_merge: true }];
+    w.hand('t1', 'card.json', { plan: [STEP, LATER], risk: 'low', reasons: [REASON], touches: [], parts, done_when });
     await w.look();
     const ask = w.link.lastAsk()?.text ?? '';
     for (const words of [STEP, LATER, REASON]) expect(ask).toContain(words);

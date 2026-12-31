@@ -29,6 +29,7 @@ const KINDS: Record<string, Kind> = {
   alert: { word: 'Alert', icon: 'alert', tone: 'warn' },
   failed: { word: 'Failed', icon: 'close', tone: 'bad' },
   merged: { word: 'Merged', icon: 'check', tone: 'ok' },
+  done: { word: 'Done', icon: 'check', tone: 'ok' },
   stopped: { word: 'Stopped', icon: 'close' },
   watch: { word: 'Watch ended', icon: 'eye', tone: 'ok' },
 };

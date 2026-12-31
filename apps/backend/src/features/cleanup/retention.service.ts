@@ -68,7 +68,7 @@ export class CleanupRetentionService extends Context.Service<
       hold(
         'Docket run not done',
         sql`select c.thread_id as thread from chats c join runs r on r.run_id = c.run_id
-            where r.stage not in ('stopped', 'failed', 'merged')`,
+            where r.stage not in ('stopped', 'failed', 'merged', 'done')`,
       );
       hold('Docket run not done', sql`select thread from mentions where state not in ('answered', 'failed', 'stuck')`);
       hold(
