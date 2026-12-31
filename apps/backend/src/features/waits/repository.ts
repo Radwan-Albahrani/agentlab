@@ -26,8 +26,8 @@ export class WaitsRepository extends Context.Service<
     readonly dueAt: (t3RunId: string, dueMs: number, atMs: number) => Effect.Effect<void>;
     // the soonest due of the usage-limit waits still waiting after `nowMs`
     readonly nextDue: (nowMs: number) => Effect.Effect<number | undefined>;
-    // how many of the chat's busy-model waits were continued since `sinceMs`
-    readonly retried: (threadId: string, sinceMs: number) => Effect.Effect<number>;
+    // how many of the chat's busy-model (or failed-setup) waits were continued since `sinceMs`
+    readonly retried: (threadId: string, sinceMs: number, why?: 'retry' | 'setup') => Effect.Effect<number>;
     // those of these chats another part of agentlab drives and ends itself: a Docket run's, a mention's, a watch
     // check's, a QA kit's. `cut`: the chats a lost connection stopped, where only those that start their work over are
     // (a check, a QA kit); a Docket run and a mention wait for the "continue".
@@ -82,7 +82,7 @@ export class WaitsRepository extends Context.Service<
               .where(and(eq(waits.state, 'waiting'), eq(waits.why, 'limit'), gt(waits.dueMs, nowMs)))
               .get()?.due ?? undefined,
         ),
-      retried: (threadId, sinceMs) =>
+      retried: (threadId, sinceMs, why = 'retry') =>
         Effect.sync(
           () =>
             db
@@ -91,7 +91,7 @@ export class WaitsRepository extends Context.Service<
               .where(
                 and(
                   eq(waits.threadId, threadId),
-                  eq(waits.why, 'retry'),
+                  eq(waits.why, why),
                   eq(waits.state, 'resumed'),
                   gt(waits.updatedMs, sinceMs),
                 ),

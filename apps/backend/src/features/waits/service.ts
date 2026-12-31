@@ -8,6 +8,10 @@
 // busy model's tries, then goes on, a few chats at a time, named with the helpers the same cut stopped. One cut while
 // the internet is up (the provider's side, a gateway) is a busy model's: the same short waits and tries.
 //
+// A chat whose worktree setup failed for what can pass by itself (T3's `stuckSetups` read) starts nothing until the
+// setup is retried: T3's own Retry is sent after 30 s, 2 min and 10 min, one wait per failed try, then the chat is left
+// and the owner told. Its run is T3's, which starts it once the setup works.
+//
 // A scan each minute keeps one wait per stopped T3 run (runs.db's waits), due a minute after its limit resets (an hour
 // after the stop when nothing says when), and adds its delayed `resume` job, the wait's timer. The job says "continue"
 // when it is due, unless the chat was started again some other way first or is settled (T3's `settled` read: archived,
@@ -35,8 +39,10 @@ import {
   RETRY_CHAIN_MS,
   RETRY_LATE_MS,
   RETRY_WAITS_MS,
+  SETUP_WAITS_MS,
 } from '@agentlab/core/passing';
 import { T3 } from '@agentlab/t3';
+import type { StuckSetup } from '@agentlab/t3/db/setups';
 import { AgentCtx } from '@/core/agent-ctx.ts';
 import { network } from '@/core/utils/network.ts';
 import { loginChangedAt } from '@/features/sign-ins/index.ts';
@@ -45,7 +51,8 @@ import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { AgentQueue } from '@/core/queue.ts';
 import { NotifyService } from '@/features/notify/index.ts';
 import { WaitsRepository } from './repository.ts';
-import { jobId } from './utils/ids.ts';
+import type { Wait } from './schema.ts';
+import { jobId, setupKey } from './utils/ids.ts';
 import { moveWait } from './utils/moves.ts';
 import { LISTED, nudgedSaid, nudgeOf, timesOf } from './utils/nudge.ts';
 import { AGED_MS, dueMsOf, SIGNIN_LIMIT_MS } from './utils/delay.ts';
@@ -58,6 +65,8 @@ export const DROPPED = 'started again before it was due';
 // {run: {data, at}}: the nudges the owner cancelled, as the Accounts app kept them before (carryOverCancelled)
 export const CANCELLED = `${PREFIX}:resumer:cancelled`;
 export const KEEP_MS = 3 * 86_400_000; // a nudge that is over is shown this long
+const CONTINUE_IT = 'Write "continue" in it to try again.';
+export const SETUP_IT = 'Open it and press Retry, or choose another workspace.';
 
 export type ResumeData = z.output<typeof resume.schema>;
 export type Outcome = { outcome: 'sent' } | { outcome: 'dropped'; note: string };
@@ -66,6 +75,8 @@ export interface Cancelled {
   atMs: number;
 }
 type Left = { run: string; title: string; why: string }[];
+// what a wait is made of: a stopped chat, or a failed setup
+type Waiting = Omit<Stopped, 'why'> & { why?: Wait['why'] };
 interface Kept {
   attempts?: number;
   by?: ResumeData['by'];
@@ -90,11 +101,13 @@ export class WaitsService extends Context.Service<
     // `cut`: when the outage began and the helpers it stopped, for a chat a lost connection stopped
     readonly sayContinue: (
       thread: string,
-      why?: ResumeData['why'],
+      why?: Stopped['why'],
       cut?: Cut,
     ) => Effect.Effect<{ ok: boolean; detail: string }>;
-    // tells the owner a busy model's or sign-in's chat is left stopped
-    readonly tell: (thread: string, title: string, why: string) => Effect.Effect<void>;
+    // tells the owner a chat is left stopped, why and what to do (`next`: else write "continue")
+    readonly tell: (thread: string, title: string, why: string, next?: string) => Effect.Effect<void>;
+    readonly setupsNow: Effect.Effect<StuckSetup[] | undefined>; // undefined: T3 could not say
+    readonly retrySetup: (thread: string, run: string) => Effect.Effect<{ ok: boolean; detail: string }>;
     // whether the agent has been signed in again since the chat stopped
     readonly signedInSince: (stoppedMs: number) => Effect.Effect<boolean>;
     // no "continue" for the chat's failed run (its companion has retrying off)
@@ -142,6 +155,7 @@ export class WaitsService extends Context.Service<
       Effect.map(stoppedIn),
       Effect.orElseSucceed(() => undefined),
     );
+    const setupsNow = t3.stuckSetups.pipe(Effect.orElseSucceed(() => undefined));
     const settledNow = (runs: readonly string[]) =>
       runs.length
         ? t3.settledRuns(runs).pipe(
@@ -149,7 +163,7 @@ export class WaitsService extends Context.Service<
             Effect.orElseSucceed(() => undefined),
           )
         : Effect.succeed<Record<string, string> | undefined>({});
-    const keep = (s: Stopped, dueMs: number, nowMs: number, { attempts, by = 'schedule' }: Kept = {}) =>
+    const keep = (s: Waiting, dueMs: number, nowMs: number, { attempts, by = 'schedule' }: Kept = {}) =>
       Effect.gen(function* keep() {
         yield* repo.add({
           t3RunId: s.run,
@@ -169,12 +183,23 @@ export class WaitsService extends Context.Service<
         );
       });
     // told once, when a passing failure's chat is left stopped; a companion tells of its own
-    const tell = (thread: string, title: string, why: string) =>
+    const tell = (thread: string, title: string, why: string, next: string = CONTINUE_IT) =>
       Effect.gen(function* tell() {
         if (yield* repo.ofCompanion(thread)) return;
         const chat = title ? `“${title.slice(0, 80)}”` : 'a chat';
-        const text = `Gave up on ${chat}: ${why}. Write "continue" in it to try again.`;
+        const text = `Gave up on ${chat}: ${why}. ${next}`;
         yield* notes.send({ thread, title: '', text, urgent: false, quiet: false, link: '' }).pipe(Effect.ignore);
+      });
+    // a wait kept as cancelled: that run is never carried on
+    const leave = (run: string, thread: string, stoppedMs: number, why: Wait['why'], nowMs: number) =>
+      repo.add({
+        t3RunId: run,
+        threadId: thread,
+        stoppedMs,
+        dueMs: stoppedMs,
+        updatedMs: nowMs,
+        why,
+        state: 'cancelled',
       });
     // a passing failure's wait: the busy model's next backoff, or given up on after the last (kept, never continued);
     // a sign-in's until it gives up; a lost connection's until the internet is back
@@ -190,16 +215,24 @@ export class WaitsService extends Context.Service<
         const tried = yield* repo.retried(s.thread, s.stopped - RETRY_CHAIN_MS);
         const wait = RETRY_WAITS_MS[tried];
         if (wait !== undefined) return yield* keep({ ...s, why: 'retry' }, s.stopped + wait, nowMs);
-        yield* repo.add({
-          t3RunId: s.run,
-          threadId: s.thread,
-          stoppedMs: s.stopped,
-          dueMs: s.stopped,
-          updatedMs: nowMs,
-          why: 'retry',
-          state: 'cancelled',
-        });
+        yield* leave(s.run, s.thread, s.stopped, 'retry', nowMs);
         yield* tell(s.thread, s.title, 'the model stayed busy');
+      });
+    // a failed setup's next retry, or given up on after the last; one first noticed late is left alone
+    const keepSetup = (s: StuckSetup, nowMs: number) =>
+      Effect.gen(function* keepSetup() {
+        const stuck = { thread: s.thread, title: s.title, stopped: s.failed, resets_at: null, why: 'setup' as const };
+        const key = setupKey(s);
+        const known = yield* repo.get(key);
+        if (known) return yield* keep({ ...stuck, run: key }, known.dueMs, nowMs);
+        if (nowMs - s.failed > RETRY_LATE_MS) return;
+        const tried = yield* repo.retried(s.thread, s.requested - 1, 'setup');
+        const wait = SETUP_WAITS_MS[tried];
+        if (wait !== undefined) return yield* keep({ ...stuck, run: key }, s.failed + wait, nowMs);
+        const over = `${s.run}:setup:over`; // kept, so a later Retry by hand that fails is not told again
+        if (yield* repo.get(over)) return;
+        yield* leave(over, s.thread, s.failed, 'setup', nowMs);
+        yield* tell(s.thread, s.title, 'its worktree setup kept failing', SETUP_IT);
       });
     const listing = (nowMs: number) =>
       Effect.gen(function* listing() {
@@ -268,19 +301,22 @@ export class WaitsService extends Context.Service<
         ),
       signedInSince,
       tell,
+      setupsNow,
+      retrySetup: (thread, run) =>
+        t3.retrySetup(thread, run).pipe(
+          Effect.as({ ok: true, detail: '' }),
+          Effect.catch((e) => Effect.succeed({ ok: false, detail: e.why })),
+        ),
       noRetry: (thread, nowMs) =>
         Effect.gen(function* noRetry() {
-          for (const s of (yield* stoppedNow) ?? []) {
-            if (s.thread !== thread || (s.why !== 'retry' && s.why !== 'offline')) continue;
-            yield* repo.add({
-              t3RunId: s.run,
-              threadId: thread,
-              stoppedMs: s.stopped,
-              dueMs: s.stopped,
-              updatedMs: nowMs,
-              why: 'retry',
-              state: 'cancelled',
-            });
+          const failed = ((yield* stoppedNow) ?? [])
+            .filter((s) => s.thread === thread && (s.why === 'retry' || s.why === 'offline'))
+            .map((s) => ({ run: s.run, atMs: s.stopped, why: 'retry' as const }));
+          const unset = ((yield* setupsNow) ?? [])
+            .filter((s) => s.thread === thread)
+            .map((s) => ({ run: setupKey(s), atMs: s.failed, why: 'setup' as const }));
+          for (const s of [...failed, ...unset]) {
+            yield* leave(s.run, thread, s.atMs, s.why, nowMs);
             const wait = yield* repo.get(s.run);
             if (wait && isOpen(wait.state)) yield* moveWait(repo, s.run, { type: 'dropped' }, nowMs);
             yield* Effect.promise(async () => {
@@ -294,11 +330,11 @@ export class WaitsService extends Context.Service<
       // will run any more is over
       scan: (nowMs) =>
         Effect.gen(function* scan() {
-          const stopped = yield* stoppedNow;
-          if (!stopped) return; // T3 could not say: change nothing
+          const [stopped, setups] = yield* Effect.all([stoppedNow, setupsNow]);
+          if (!stopped || !setups) return; // T3 could not say: change nothing
           const cancelled = yield* cancelledOf(nowMs);
           const passing = stopped.filter((s) => s.why && s.why !== 'limit');
-          const threads = passing.map((s) => s.thread);
+          const threads = [...passing, ...setups].map((s) => s.thread);
           const driven = yield* repo.driven(threads);
           const restarting = yield* repo.driven(threads, true);
           for (const s of stopped) {
@@ -306,11 +342,14 @@ export class WaitsService extends Context.Service<
             if (!s.why || s.why === 'limit') yield* keep(s, dueMsOf(s), nowMs);
             else if (!(s.why === 'offline' ? restarting : driven).has(s.thread)) yield* keepPassing(s, nowMs);
           }
+          for (const s of setups) {
+            if (!cancelled.has(setupKey(s)) && !restarting.has(s.thread)) yield* keepSetup(s, nowMs);
+          }
           const kept = new Map((yield* repo.open()).map((w) => [w.t3RunId, w]));
-          const said = new Set(stopped.map((s) => s.run));
+          const said = new Set([...stopped.map((s) => s.run), ...setups.map(setupKey)]);
           // T3's read leaves an old stop out: a wait kept for one goes on until its chat is settled
           const live = new Set(said);
-          for (const w of kept.values()) if (nowMs - w.stoppedMs >= AGED_MS) live.add(w.t3RunId);
+          for (const w of kept.values()) if (w.why !== 'setup' && nowMs - w.stoppedMs >= AGED_MS) live.add(w.t3RunId);
           const waiting: [Job, string][] = [];
           for (const job of yield* Effect.promise(() => queue.getJobs(['delayed']))) {
             const data = job.name === resume.name ? parsed(job.data) : undefined;
@@ -319,8 +358,9 @@ export class WaitsService extends Context.Service<
             if (wait?.why === 'signin' && (yield* signedInSince(wait.stoppedMs))) {
               yield* repo.dueAt(data.data.run, nowMs, nowMs);
               yield* Effect.promise(() => job.promote());
-            } else if (live.has(data.data.run)) waiting.push([job, data.data.run]);
-            else yield* Effect.promise(() => job.promote());
+            } else if (!live.has(data.data.run)) yield* Effect.promise(() => job.promote());
+            // a failed setup's wait is no run of T3's: its read alone says whether it still stands
+            else if (data.data.why !== 'setup') waiting.push([job, data.data.run]);
           }
           const why = waiting.length ? yield* settledNow(waiting.map(([, run]) => run)) : {};
           for (const [job, run] of waiting) if (why?.[run]) yield* Effect.promise(() => job.promote());
@@ -340,7 +380,10 @@ export class WaitsService extends Context.Service<
             }
             if (!over) continue;
             yield* moveWait(repo, run, { type: 'dropped' }, nowMs);
-            if (refused !== undefined) yield* tell(w.threadId, refused, "T3 wouldn't take the message");
+            if (refused !== undefined) {
+              if (w.why === 'setup') yield* tell(w.threadId, refused, "T3 wouldn't retry its setup", SETUP_IT);
+              else yield* tell(w.threadId, refused, "T3 wouldn't take the message");
+            }
             closed += 1;
           }
           yield* set({ waits: { stopped: stopped.length, settled: Object.keys(why ?? {}).length, closed } });

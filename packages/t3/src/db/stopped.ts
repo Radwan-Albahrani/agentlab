@@ -1,6 +1,6 @@
 // The chats a usage limit stopped, read from T3's database: the resumer's list of chats to say "continue" to, and the
 // hub's way to tell a limit stop from a real failure.
-import { and, eq, gte, inArray, isNotNull, isNull, ne, notInArray, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNotNull, isNull, ne, notInArray, sql, type SQL } from 'drizzle-orm';
 import { Effect } from 'effect';
 import { networkError } from '@agentlab/platform/io/online';
 import { HOUR_MS } from '@agentlab/platform/utils/time';
@@ -118,6 +118,17 @@ const lastNotices = (db: T3, runs: readonly EndedRun[]) =>
     return new Map(rows.map((r) => [r.run ?? '', [r.text ?? '']]));
   });
 
+// T3's own `worktreeSetupPending`, for one run of the chat joined to it: nothing starts in the chat.
+export function setupPending(): SQL {
+  return (
+    and(
+      isNull(field(Run.payload, 'startedAt')),
+      sql`${field(Run.payload, 'workspacePreparation.type')} = 'worktree'`,
+      isNull(field(Thread.payload, 'worktreePath')),
+    ) ?? sql`0`
+  );
+}
+
 // Chats whose latest finished run a usage limit stopped within `recent`.
 export function limited(db: T3, now: number, recent: number = RECENT_MS): Effect.Effect<Limited[], T3DbError> {
   return Effect.map(stops(db, now, recent), (all) =>
@@ -160,6 +171,12 @@ export function stops(db: T3, now: number, recent: number = RECENT_MS): Effect.E
         .select({ thread: Run.threadId })
         .from(Run)
         .where(and(inProgress(), ne(Run.status, 'queued')));
+      // a "continue" can't start where the worktree setup failed: those are retried instead (setups.ts)
+      const unset = db
+        .select({ run: Run.runId })
+        .from(Run)
+        .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
+        .where(and(endedSince(since), setupPending()));
       return db
         .select({
           run: ranked.run,
@@ -177,6 +194,7 @@ export function stops(db: T3, now: number, recent: number = RECENT_MS): Effect.E
             inArray(ranked.status, ['failed', 'completed']),
             gte(ranked.done, since),
             notInArray(ranked.thread, going),
+            notInArray(ranked.run, unset),
             isNull(Thread.deletedAt),
             isNull(field(Thread.payload, 'archivedAt')),
           ),

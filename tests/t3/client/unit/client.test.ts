@@ -314,6 +314,16 @@ describe('a queue T3 holds', () => {
     answer = () => ok({ delivery: 'queued', runId: 'r1' });
   });
 
+  test('where the worktree setup failed, the setup is retried instead: T3 starts nothing there', async () => {
+    db.startThread('t2', 'p', 'Stuck', stamp(ago(60)));
+    db.failSetup('s1', 't2', stamp(ago(30)), 'Git command timed out.');
+    held('r1', 't2');
+    answer = () => ok({ delivery: 'queued', runId: 'r1' });
+    await run(t3.message('t2', 'hello'));
+    const calls = mcp.calls.filter((c) => c.tool === 'prepared-run.retry' || c.tool === 'queued-run.start');
+    expect(calls).toMatchObject([{ tool: 'prepared-run.retry', arguments: { threadId: 't2', runId: 's1' } }]);
+  });
+
   test('a message of ours T3 holds is started, that run alone', async () => {
     held('r1', 't1');
     await run(t3.message('t1', 'hello'));

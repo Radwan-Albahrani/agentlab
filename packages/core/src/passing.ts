@@ -17,6 +17,7 @@ export const RETRY_WAITS_MS = [30_000, 90_000, 180_000]; // before each automati
 export const RETRY_CHAIN_MS = 600_000; // a failure this soon after a "continue" counts with the one before
 
 export const RETRY_LATE_MS = 3_600_000; // a failure first noticed later than this is left: someone has seen it by now
+export const SETUP_WAITS_MS = [30_000, 120_000, 600_000]; // before each automatic retry of a failed worktree setup
 
 export const OFFLINE_LIMIT_MS = 86_400_000; // how long work cut by a lost internet waits for it before it fails after all
 export const OFFLINE_LOOK_MS = 30_000; // between two looks at whether it is back

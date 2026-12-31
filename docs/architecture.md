@@ -1117,7 +1117,17 @@ watch's, a Docket run's or a mention's limits. A connection lost while the machi
 busy model's. Something that waits or runs again asks nothing in Needs you, nor does a message of it that failed only
 because its channel was away.
 
-Each stopped run is one row of the agent's `waits` table and one delayed job. Nothing is said to a chat that was
+A chat whose **worktree setup failed** starts nothing: T3 queues later messages behind it and refuses to start them
+until the setup is retried. A "continue" is never said there. The same scan sends T3's own Retry (`prepared-run.retry`)
+instead, after 30 s, 2 min and 10 min, then leaves the chat and tells the owner once to press Retry or choose another
+workspace. It retries only what can pass by itself (a git command that timed out, a git lock file, no network, T3
+restarting mid-setup), only a failure first seen within an hour, and never a setup that was stopped or cancelled, nor a
+watch's check chat or a QA kit's. A Retry or a new workspace of the person's own wins: the wait is dropped. While the
+internet is down it waits, for a day at most. agentlab's own message into such a chat retries the setup at once. Once
+the setup works T3 starts the run itself; the messages agents and agentlab queued behind it follow, and ones the person
+typed stay held by T3, as after a Retry by hand.
+
+Each stopped run (each failed try of a setup) is one row of the agent's `waits` table and one delayed job. Nothing is said to a chat that was
 archived, deleted, marked settled, written in or run since, and a chat the person stopped is never taken up. Giving up
 on a busy model or a sign-in is told once, as a note to the owner; a companion tells of its own chats. A companion's
 turn waits for the same "continue" and, with its retry setting off, asks the agent to leave the chat alone
