@@ -247,6 +247,7 @@ for (const on of ['', ' @phone']) {
         await sheetsSettled(page);
       }
       await rows.getByRole('button', { name: /^host/ }).click();
+      await opened(sheet); // a click on the radio while the sheet still slides lands beside it
       await off.click();
       const confirm = page.getByRole('alertdialog', { name: 'Plain HTTP for host?' });
       await expect(confirm).toContainText('paired again on the https one');

@@ -287,16 +287,20 @@ describe('the lifecycle', () => {
     const [open, s] = scripted();
     const w = world(open);
     let up = false;
-    w.deps.online = () => Promise.resolve(up);
+    const looks: boolean[] = [];
+    w.deps.online = () => {
+      looks.push(up);
+      return Promise.resolve(up);
+    };
     w.deps.offlineMs = 5;
     secrets(w, 'home-slack', SLACK_SECRETS);
     const actor = run(SLACK, w);
     await actor.start();
     s.endServe(new Error('getaddrinfo EAI_AGAIN example.com'));
-    await Bun.sleep(40);
+    while (looks.length < 3) await Bun.sleep(1); // it looked for the internet again and again
     expect(actor.status()).toMatchObject({ state: 'offline', retries: 0 });
     up = true;
-    await Bun.sleep(40);
+    while (actor.status().state !== 'live') await Bun.sleep(1);
     expect(actor.status()).toMatchObject({ state: 'live', retries: 0 });
   });
 
