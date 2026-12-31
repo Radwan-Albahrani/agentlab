@@ -31,7 +31,8 @@ export function budgetRefusal(store: WatchStore, what: string, at = now()): stri
   return b ? refusal(b, what) : null;
 }
 
-// The part of the disk agents live on: the budget's agents' part on a shared pool, each person's own disk otherwise.
+// The part of the disk agents live on: on a shared pool what they hold and what they can still write (their planned share
+// of it is no limit), each person's own disk otherwise.
 export interface Share {
   key: string; // 'pool', or the person's disk (its mount point)
   label: string;
@@ -47,9 +48,17 @@ export function sharesOf(usage: Partial<Usage> | undefined, cluster: Placed, at 
   if (cluster.storage.mode !== 'per-person') {
     const b = usage?.budget;
     const pool = b && at - b.at <= STALE_MS ? b.parts.find((p) => p.key === 'pool') : undefined;
-    if (!pool?.cap || !agents.length) return [];
+    if (!b || !pool?.cap || !agents.length) return [];
+    const avail = usage?.pool && at - (usage.at ?? 0) <= STALE_MS ? usage.pool.avail : Infinity;
+    const left = Math.max(0, Math.min(b.budget - b.used, avail));
     return [
-      { key: 'pool', label: "The agents' storage", agents: agents.map((a) => a.id), used: pool.bytes, size: pool.cap },
+      {
+        key: 'pool',
+        label: "The agents' storage",
+        agents: agents.map((a) => a.id),
+        used: pool.bytes,
+        size: pool.bytes + left,
+      },
     ];
   }
   if (!usage?.units || at - (usage.at ?? 0) > STALE_MS) return [];

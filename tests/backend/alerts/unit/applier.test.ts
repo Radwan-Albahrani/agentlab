@@ -702,7 +702,7 @@ describe('the disk budget and agents disks', () => {
     );
   });
 
-  test("on a shared pool the agents' share is the budget's agents part, blocked at 95% of its cap", () => {
+  test("on a shared pool the agents' storage is what they hold and what is left in the pool, blocked at 95%", () => {
     const fake = storageHost();
     fake.cfg = { ...fake.cfg, storage: { ...fake.cfg.storage, mode: 'shared' } };
     const file = load(fake.host);
@@ -711,7 +711,12 @@ describe('the disk budget and agents disks', () => {
       ...budgetAt(70, t),
       parts: [{ key: 'pool', label: 'Agents', bytes: 59 * GB, cap: 62 * GB, inPool: true }],
     };
-    const got = alerts.apply(file, alerts.storageReadings({ budget }, file, fake.cfg, false, t), t);
+    const look = (avail: number): alerts.Reading[] => {
+      const pool = { size: 100 * GB, used: 100 * GB - avail, avail };
+      return alerts.storageReadings({ at: t, budget, pool }, file, fake.cfg, false, t);
+    };
+    expect(alerts.apply(file, look(23 * GB), t)).toEqual([]); // 95% of its planned share, 23 GB left
+    const got = alerts.apply(file, look(3 * GB), t);
     expect(got.map((n) => [n.key, n.title])).toEqual([
       ['storage:pool', "The agents' storage is 95% full"],
       ['storage:pool:block', "The agents' storage is 95% full: new builds blocked"],

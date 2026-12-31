@@ -248,10 +248,15 @@ describe('the disk budget', () => {
     expect(all.get('sara')).toStartWith("This build refused: agentlab's pool uses 96 GB of its 100 GB budget");
     expect(budgetRefusal(host.store, 'The backup', t)).toStartWith('The backup refused:');
     expect(heavyRefusals(host.store, shared, 'This build', t + HOUR_MS).size).toBe(0);
-    storage.saveUsage(host.store, { budget: budgetAt(70, t, 59 * GB, 62 * GB) });
+    // past its planned share with room left in the pool: nothing is refused
+    const budget = budgetAt(70, t, 69 * GB, 70 * GB);
+    storage.saveUsage(host.store, { at: t, budget, pool: { size: 100 * GB, used: 78 * GB, avail: 22 * GB } });
+    expect(heavyRefusals(host.store, shared, 'This build', t).size).toBe(0);
+    // what the filesystem itself has left counts, not only what the parts add up to
+    storage.saveUsage(host.store, { at: t, budget, pool: { size: 100 * GB, used: 97 * GB, avail: 3 * GB } });
     expect(budgetRefusal(host.store, 'The backup', t)).toBeNull();
     expect(heavyRefusals(host.store, shared, 'This build', t).get('idris')).toBe(
-      "This build refused: the agents' storage is 95% full (59 GB of 62 GB, the limit for new work is 95%). " +
+      "This build refused: the agents' storage is 96% full (69 GB of 72 GB, the limit for new work is 95%). " +
         'Free space (sudo agentctl storage clean) or raise [storage] budget.',
     );
   });

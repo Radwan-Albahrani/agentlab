@@ -1883,7 +1883,8 @@ budget and flag any part past its share. On WSL the distro's disk is capped at t
 together could fill it before the pool fills.
 
 **Levels** (one rule, `WARN_AT`/`BLOCK_AT`, `levelOf`). At 80% of the pool, of the WSL disk (or under 8 GB free on it),
-or of an agent's share (the disk it lives on), the admins get a push and every affected agent gets a short notice in
+or of an agent's share (the disk it lives on; on a shared pool what the agents hold plus what is left in the pool, so
+passing their planned 70% alone alerts nobody), the admins get a push and every affected agent gets a short notice in
 its T3 (through `@agentlab/t3`), at the crossing and again each time it is 3 points fuller. On a shared pool the host
 agent is told too, and a crossing or recovery starts a trim, so freed space reaches the disk under the
 pool. The notice goes into the chat an earlier storage notice started while that is still open, else the owner's newest open chat (never a settled, archived, deleted, subagent, worker or
