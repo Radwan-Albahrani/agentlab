@@ -1,13 +1,17 @@
 // The throttle's shim links: where the heavy tools may be, and which names are the shim's.
 import { homedir } from 'node:os';
 import { RUNS_DIR, TOOLS_DIR, TOOLS_FILE } from '@agentlab/core/build-runs';
+import { SPOOL_DIR, spoolFiles } from '@agentlab/platform/requests/spool';
 
 export interface Options {
   shims: string; // the folder first on PATH
   shim: string; // the shim script, whose TOOLS line names the heavy tools
   toolDirs: string[];
   buildTools: string; // the host's list of build tools handed to `shared-build run`: shimmed too
+  learned: string; // the host's list of programs it learned are heavy: shimmed too
+  home: string; // whose `.tool/bin` folders a learned program may be in
   settleMs: number;
+  lookMs: number; // the lists are looked at again this often: nothing watched says they changed
 }
 
 export function defaults(home = homedir()): Options {
@@ -28,7 +32,10 @@ export function defaults(home = homedir()): Options {
       '/bin',
     ],
     buildTools: `${home}/${RUNS_DIR}/${TOOLS_DIR}/${TOOLS_FILE}`,
+    learned: `${home}/${SPOOL_DIR}/${spoolFiles.learned}`,
+    home,
     settleMs: 300,
+    lookMs: 30_000,
   };
 }
 

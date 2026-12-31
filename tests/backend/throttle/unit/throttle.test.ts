@@ -453,6 +453,7 @@ describe('the spool', () => {
     const facts: Facts = {
       pool: Effect.succeed([1000, 64_000]),
       agent: () => Effect.succeed([500, 12_000]),
+      scopes: () => Effect.succeed(new Map()),
       agentCores: () => Effect.succeed(0),
       memoryPressure: Effect.succeed(0),
       ioPressure: Effect.succeed(0),
@@ -484,6 +485,7 @@ test('two docker builds of one image run side by side, though docker never repor
     const facts: Facts = {
       pool: Effect.succeed([1000, 64_000]),
       agent: () => Effect.succeed([500, 12_000]),
+      scopes: () => Effect.succeed(new Map()),
       agentCores: () => Effect.succeed(0),
       memoryPressure: Effect.succeed(0),
       ioPressure: Effect.succeed(0),
@@ -512,6 +514,7 @@ describe('the disk budget', () => {
       const facts: Facts = {
         pool: Effect.succeed([1000, 64_000]),
         agent: () => Effect.succeed([500, 12_000]),
+        scopes: () => Effect.succeed(new Map()),
         agentCores: () => Effect.succeed(0),
         memoryPressure: Effect.succeed(0),
         ioPressure: Effect.succeed(0),

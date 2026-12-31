@@ -42,6 +42,7 @@ test('the broker admits a build run the watcher asks for, from a folder of the h
   const facts = Layer.succeed(ThrottleFactsService, {
     pool: Effect.succeed<[number, number]>([1000, 64_000]),
     agent: () => Effect.succeed(undefined),
+    scopes: () => Effect.succeed(new Map<string, string>()),
     agentCores: () => Effect.succeed(undefined),
     memoryPressure: Effect.succeed(0),
     ioPressure: Effect.succeed(0),

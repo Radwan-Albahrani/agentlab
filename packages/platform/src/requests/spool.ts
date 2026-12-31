@@ -74,4 +74,9 @@ export const spoolFiles = {
   settings: 'settings.json',
   alive: 'broker.alive',
   status: 'status.json',
+  learned: 'learned.json', // (broker) the programs it learned are heavy here: a list of names
 } as const;
+
+// A program name the shim may queue: no path, nothing that needs quoting.
+export const LEARNED_NAME = /^[A-Za-z][A-Za-z0-9._+-]{1,39}$/;
+export const LearnedNames = z.array(z.string().regex(LEARNED_NAME));

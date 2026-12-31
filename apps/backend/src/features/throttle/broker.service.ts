@@ -7,11 +7,13 @@ import { Cause, Context, Effect, Layer } from 'effect';
 import { whyOf } from '@/core/errors.ts';
 import { HostContext } from '@/core/host-context.ts';
 import { ThrottleFactsService } from './facts.service.ts';
+import { ThrottleLearnedService, type Ran } from './learned.service.ts';
+import { listOf, type Learned } from './utils/learned.ts';
 import { ThrottlePeaksService } from './peaks.service.ts';
 import { ThrottleSpoolService } from './spool.service.ts';
 import { homes } from './utils/homes.ts';
 import { isLight, toAdmit, type MemoryUse, type ThrottleJob } from './utils/scheduler.ts';
-import { CPU_PRESSURE_DEFAULT, IO_PRESSURE_DEFAULT, STALE_MS } from './utils/settings.ts';
+import { CPU_PRESSURE_DEFAULT, IO_PRESSURE_DEFAULT, PEAK_MARGIN, STALE_MS } from './utils/settings.ts';
 import * as spool from './utils/spool.ts';
 import { DAEMON_TOOLS } from './utils/throttle-run.ts';
 
@@ -33,6 +35,7 @@ export class ThrottleBrokerService extends Context.Service<ThrottleBrokerService
     const peaks = yield* ThrottlePeaksService;
     const facts = yield* ThrottleFactsService;
     const spools = yield* ThrottleSpoolService;
+    const programs = yield* ThrottleLearnedService;
     let lastStart = 0;
 
     const within = <T>(folders: ReadonlyMap<string, string>, agent: string, work: (dir: spool.SpoolDir) => T) => {
@@ -56,7 +59,7 @@ export class ThrottleBrokerService extends Context.Service<ThrottleBrokerService
     });
 
     // One agent's spool: its settings kept, the peaks of ended jobs learned, its live jobs.
-    const look = (agent: string, home: string) =>
+    const look = (agent: string, home: string, learned: Learned, ran: Ran[]) =>
       Effect.gen(function* looking() {
         const { ended, live } = yield* spools.inSpool(home, (dir) => {
           spool.prepare(dir);
@@ -70,7 +73,10 @@ export class ThrottleBrokerService extends Context.Service<ThrottleBrokerService
         });
         for (const { signature, peakMb, cores, ranMs } of ended) {
           // 0 counts too: a command gone before its first look
-          if (peakMb !== undefined) yield* peaks.record(signature, peakMb);
+          if (peakMb !== undefined) {
+            yield* peaks.record(signature, peakMb);
+            ran.push({ agent, program: signature.split(' ')[0] ?? '', peakMb });
+          }
           if (cores !== undefined) yield* peaks.recordCores(signature, cores);
           if (ranMs !== undefined) yield* peaks.recordTime(signature, ranMs);
         }
@@ -78,6 +84,9 @@ export class ThrottleBrokerService extends Context.Service<ThrottleBrokerService
           job.estimateMb = yield* peaks.estimateMb(job.signature, job.tool);
           job.cores = yield* peaks.estimateCores(job.signature);
           job.known = DAEMON_TOOLS.has(job.tool) || (yield* peaks.known(job.signature));
+          // a learned program's new command starts from what the program itself was seen to use
+          const program = learned[agent]?.[job.tool];
+          if (program && !job.known) job.estimateMb = Math.round(program.peakMb * PEAK_MARGIN);
           job.quick = yield* peaks.quick(job.signature);
         }
         return live;
@@ -118,9 +127,11 @@ export class ThrottleBrokerService extends Context.Service<ThrottleBrokerService
       const cfg = cluster();
       const folders = yield* spools.present(cfg);
       const jobs: ThrottleJob[] = [];
+      const before = yield* programs.read;
+      const ran: Ran[] = [];
       for (const [agent, home] of folders) {
         // one agent's broken spool mustn't stop the others
-        const found = yield* look(agent, home).pipe(
+        const found = yield* look(agent, home, before, ran).pipe(
           Effect.catchCause((cause) =>
             Effect.sync((): ThrottleJob[] => {
               log.warn(`${agent}: spool skipped: ${whyOf(Cause.squash(cause))}`);
@@ -146,11 +157,21 @@ export class ThrottleBrokerService extends Context.Service<ThrottleBrokerService
         folders,
         cfg,
       );
+      // a list that can't be kept mustn't stop the queue
+      const learned = yield* programs.round(yield* facts.scopes(homes(cfg)), ran, Date.now()).pipe(
+        Effect.catch((e) =>
+          Effect.sync((): Learned => {
+            log.warn(`learned programs not kept: ${whyOf(e)}`);
+            return before;
+          }),
+        ),
+      );
       for (const agent of [...folders.keys(), ...(existsSync(own) ? [HOST_JOBS] : [])]) {
         yield* within(folders, agent, (dir) => {
           const mine = jobs.filter((j) => j.agent === agent);
           for (const job of mine) spool.hold(dir, job);
           spool.publishStatus(dir, mine);
+          if (agent !== HOST_JOBS) spool.publishLearned(dir, listOf(learned, agent));
         });
       }
     });
@@ -162,5 +183,5 @@ export class ThrottleBrokerService extends Context.Service<ThrottleBrokerService
     ThrottleBrokerService,
     never,
     HostContext | ThrottlePeaksService | ThrottleFactsService | ThrottleSpoolService
-  > = Layer.effect(this, this.make);
+  > = Layer.effect(this, this.make).pipe(Layer.provide(ThrottleLearnedService.layer));
 }

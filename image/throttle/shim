@@ -43,6 +43,20 @@ second_arg() {
   done
 }
 
+learned() {   # the host's list of programs it saw use too much memory here (a JSON list of names)
+  local list=${SPOOL}/learned.json
+  [[ -r "${list}" && "$(<"${list}")" == *"\"${tool}\""* ]]
+}
+
+learned_heavy() {   # a learned program: everything it does but what is plainly light or stays running
+  local a
+  for a in "$@"; do case "${a}" in -h|-V|--watch*) return 1 ;; *) ;; esac; done
+  case "$(first_arg "$@")" in
+    help|version|init|login|logout|auth|config|status|ls|list|info|doctor|completion|lsp|serve|server|dev|start) return 1 ;;
+    *) learned ;;
+  esac
+}
+
 is_heavy() {
   local a sub
   for a in "$@"; do case "${a}" in --watch|watch|--help|--version) return 1 ;; *) ;; esac; done
@@ -67,7 +81,7 @@ is_heavy() {
     make|gradle|mvn|pytest) return 0 ;;
     pip|pip3) [[ "${sub}" == install ]] ;;
     docker) [[ "$*" == *build* ]] ;;
-    *) return 1 ;;
+    *) learned_heavy "$@" ;;
   esac
 }
 
