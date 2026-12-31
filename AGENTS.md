@@ -18,6 +18,8 @@ The web app has its own notes in `apps/web/AGENTS.md`. How to contribute, the ch
   (`tests/agentctl/support`) or runs `main(argv, { util, lock, services })`.
 - `tests/support/guard.ts` fails a test file that runs a host program (systemctl, systemd-run, journalctl, docker, wsl,
   powershell.exe) or reads the real `/etc/agentlab/cluster.toml`: fake them.
+- A test never needs the internet: CI and the nightly dependency check run them with no network but the loopback. Whether it
+  is up (`@agentlab/platform/io/online`) always reads yes; a test of an outage uses `onlineOf` or a spy.
 
 ## Checks
 

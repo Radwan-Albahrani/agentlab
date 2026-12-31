@@ -12,6 +12,7 @@ import { mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
 import { Worker } from 'node:worker_threads';
+import * as internet from '@agentlab/platform/io/online';
 import { openQueues } from '@agentlab/platform/queue';
 
 const fileResets: (() => void)[] = [];
@@ -67,6 +68,11 @@ keeper.unref();
 const queue = process.env['AGENTLAB_TEST_QUEUE'];
 if (queue?.includes('{worker}'))
   process.env['AGENTLAB_TEST_QUEUE'] = queue.replace('{worker}', process.env['BUN_TEST_WORKER_ID'] ?? '1');
+
+// Whether the internet is up is never asked of the real one: a test would pass or wait forever by where it runs (the
+// nightly dependency check has no network). It is up; a test of an outage says so itself (onlineOf, or a spy).
+const up = internet.onlineOf(['a test'], () => Promise.resolve());
+await mock.module('@agentlab/platform/io/online', () => ({ ...internet, ...up }));
 
 // A test never touches the machine it runs on: these programs reach its services, containers and Windows side, and the
 // real cluster.toml is the live cluster's. A test that needs one gives the code a fake Util (tests/agentctl/support).
