@@ -2307,6 +2307,8 @@ unit in `agentlab.slice`. It runs when memory is short: bash builtins only, `OOM
 
 - A **job** is the processes of one of those cgroups that share a session id: Claude's and Codex's tool commands each
   start a session, and so does each nested container. Its size is the sum of their anonymous memory.
+- A build run (`AGENTLAB_BUILD_JOB` in its environment) is one job in a container of its own: that container's limit is
+  its cap, and the guard neither ends it for its share nor splits it. A stall can still end it.
 - A job over `[limits] job_memory` (`auto`: a third of the agent's `memory.max`, at least 4 GiB, never above it; `0`:
   no cap) gets SIGTERM, and SIGKILL 5 s later. With `auto` only while memory is short, so a big but normal job (a type
   check, a linter) runs: when anonymous and shared memory is above 85% of the agent's or the slice's `memory.max`, or

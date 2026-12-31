@@ -9,6 +9,9 @@
 # It also splits each agent's container into two cgroups, so the memory reclaimed for jobs is not T3's: agentlab-keep
 # (reserved with memory.low) and agentlab-jobs, where every process niced 10 or more goes, with what it then starts.
 #
+# A build run (AGENTLAB_BUILD_JOB) is one job in a container of its own, sized by that container's limit: no share of it
+# is a job's, and there is no T3 in it to keep apart.
+#
 # On WSL it also compacts memory when few 512 KiB blocks are left: every new connection from Windows needs one.
 #
 # It runs when memory is short, so it only uses bash builtins: nothing is forked per process or per check.
@@ -171,8 +174,21 @@ is_split() {
   [[ " $on " == *" memory "* && -d $1/agentlab-jobs ]]
 }
 
+# $1 a cgroup: whether it is the container of a build run
+is_build() {
+  local pid pids=() pair
+  pids_of "$1"
+  for pid in "${pids[@]:0:3}"; do # runc's own processes come before the container's
+    while IFS= read -r -d '' pair; do
+      [[ $pair == AGENTLAB_BUILD_JOB=* ]] && return 0
+    done 2>/dev/null <"$PROC/$pid/environ"
+  done
+  return 1
+}
+
 # $1 a scope: whether it is an agent's container, with when its first process started into `born`
 agent_scope() {
+  is_build "$1" && return 1
   local pid pair tries=0
   while read -r pid; do
     while IFS= read -r -d '' pair; do
@@ -472,6 +488,7 @@ end_over() {
     cap_of "$cg"
     anon_of "$cg"
     ((cap > 0 && anon > cap)) || continue # no job can be over what the whole cgroup is under
+    is_build "$cg" && continue
     if [[ $JOB_MEMORY == auto ]]; then
       short "$cg" || continue
       scan "$cg"
