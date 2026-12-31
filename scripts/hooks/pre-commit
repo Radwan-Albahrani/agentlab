@@ -1,0 +1,5 @@
+#!/bin/sh
+# git runs this as the pre-commit hook (core.hooksPath, set by `bun install`); a checkout without lefthook fails the commit
+lefthook=$(git rev-parse --show-toplevel)/node_modules/.bin/lefthook
+[ -x "$lefthook" ] || { echo "pre-commit: lefthook is missing, run bun install" >&2; exit 1; }
+exec "$lefthook" run pre-commit "$@"

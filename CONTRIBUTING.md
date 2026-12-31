@@ -21,8 +21,8 @@ simple bar: small, tested, and easy to read.
    TESTS=tests/backend/sessions scripts/check.sh tests  # the tests of one app, package, feature or test file, capped
    FIX=1 scripts/check.sh types       # format first, then check types, lint and boundaries
    ```
-   `bun install` also sets up the `pre-push` hook (`lefthook.yml`): it checks format, lint and types over what a push
-   changes, in a few seconds. Don't skip it with `--no-verify`.
+   `bun install` also sets up the git hooks (`lefthook.yml`): a commit formats and lints what it changes, a push checks
+   types, each in a few seconds. Don't skip them with `--no-verify`.
 4. Add or update tests for what you changed. Security-relevant code (gate, hub access, firewall, anything that reads
    files agents control) needs a test for the attack it prevents, not just the happy path.
 5. Open a pull request against `main` and fill in the template. CI must pass; a maintainer reviews and merges.
