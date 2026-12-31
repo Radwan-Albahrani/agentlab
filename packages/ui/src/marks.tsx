@@ -29,6 +29,8 @@ const styles = stylex.create({
   // a face on a card or a list row
   tiny: { width: 20, height: 20, borderRadius: radius.xs, fontSize: text.caption },
   round: { borderRadius: 999 },
+  // a face beside a comment
+  face: { width: 24, height: 24, borderRadius: radius.tile, fontSize: text.footnote },
   photo: { objectFit: 'cover' },
   hue: (color: string) => ({ backgroundColor: color }),
   // the host agent: the page's own colours swapped, so it never reads as one of the people's hues
@@ -62,11 +64,12 @@ export function AgentMark({
   name: string;
   host?: boolean;
   hues?: Record<string, string>;
-  size?: 'tiny' | 'small' | 'regular' | 'large';
+  size?: 'tiny' | 'face' | 'small' | 'regular' | 'large';
 }) {
   const chosen = useContext(AgentHues);
-  const box =
-    shape === 'tiny' ? styles.tiny : shape === 'small' ? styles.small : shape === 'large' ? styles.large : styles.agent;
+  const box = { tiny: styles.tiny, face: styles.face, small: styles.small, regular: styles.agent, large: styles.large }[
+    shape
+  ];
   if (host)
     return (
       <span aria-hidden data-mark="host" {...stylex.props(styles.mark, box, styles.host)}>
@@ -81,11 +84,11 @@ export function AgentMark({
 }
 
 /** A person: their picture in the chat app when there is one, else a grey circle with their initial. */
-export function PersonMark({ name, src, size: shape }: { name: string; src?: string; size?: 'tiny' }) {
-  const tiny = shape === 'tiny' && [styles.tiny, styles.round];
-  if (src) return <img alt="" src={src} {...stylex.props(styles.mark, styles.person, tiny, styles.photo)} />;
+export function PersonMark({ name, src, size: shape }: { name: string; src?: string; size?: 'tiny' | 'face' }) {
+  const small = shape && [styles[shape], styles.round];
+  if (src) return <img alt="" src={src} {...stylex.props(styles.mark, styles.person, small, styles.photo)} />;
   return (
-    <span aria-hidden {...stylex.props(styles.mark, styles.person, tiny)}>
+    <span aria-hidden {...stylex.props(styles.mark, styles.person, small)}>
       {initial(name)}
     </span>
   );

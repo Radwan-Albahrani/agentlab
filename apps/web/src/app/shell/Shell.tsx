@@ -37,7 +37,7 @@ import { FeedbackBridge } from './feedback';
 import { Bars, Edges, EmbedBar, Page, Reconnecting, SideNav, Tabs, Toasts, type MoreItem } from '@agentlab/ui/chrome';
 import { BarContext } from '@agentlab/ui/Screen';
 import { useLive } from '@/features/overview';
-import { ShellContext, type IssuePreset, type PageFoot, type ShellApi } from '@/shared/hooks/shell';
+import { ShellContext, type IssuePreset, type ShellApi } from '@/shared/hooks/shell';
 import { useBack, useBackLabel } from '@/shared/hooks/history';
 import { LogsProvider } from '@/features/stacks';
 import { MACHINE, PLACES, placeOf } from '@/shared/utils/places';
@@ -108,7 +108,7 @@ export function Shell() {
   const [issue, setIssue] = useState<{ open: boolean; preset: IssuePreset }>({ open: false, preset: {} });
   const [ownSheet, setOwnSheet] = useState(false);
   const [picking, setPicking] = useState(false);
-  const [foot, setFoot] = useState<PageFoot>('none');
+  const [footTaken, setFootTaken] = useState(false);
   const keyboard = useKeyboardUp();
   const now = useNow();
   const { live } = useLive();
@@ -130,11 +130,11 @@ export function Shell() {
   const newIssue = useCallback((preset: IssuePreset = {}) => {
     setIssue({ open: true, preset });
   }, []);
-  const feet = useRef(new Map<object, PageFoot>());
-  const pageFoot = useCallback((owner: object, claim: PageFoot) => {
-    if (claim === 'none') feet.current.delete(owner);
-    else feet.current.set(owner, claim);
-    setFoot([...feet.current.values()].at(-1) ?? 'none');
+  const feet = useRef(new Set<object>());
+  const pageFoot = useCallback((owner: object, taken: boolean) => {
+    if (taken) feet.current.add(owner);
+    else feet.current.delete(owner);
+    setFootTaken(feet.current.size > 0);
   }, []);
   const shell = useMemo<ShellApi>(
     () => ({ openPalette, newIssue, decisions, sheetUp: setOwnSheet, picking: setPicking, pageFoot }),
@@ -247,7 +247,7 @@ export function Shell() {
                     width={bar.width}
                   />
                 )}
-                <Page pageRef={page} pinned={!!pinned && foot === 'none'} bare={embed} width={bar.width}>
+                <Page pageRef={page} pinned={!!pinned && !footTaken} bare={embed} width={bar.width}>
                   <Suspense fallback={<SkeletonRows count={6} />}>
                     <Routes>
                       <Route path="/" element={<NeedsYou />} />
@@ -269,14 +269,14 @@ export function Shell() {
                       onOpen: pinned.open ? openT3(pinned.open) : undefined,
                     }}
                     more={running.length - 1}
-                    away={away || foot !== 'none' || picking}
+                    away={away || footTaken || picking}
                   />
                 )}
                 {!embed && (
                   <Tabs
                     places={places}
                     value={placeOf(pathname)}
-                    away={away || foot !== 'none'}
+                    away={away || footTaken}
                     onChange={(v) => {
                       const to = PLACES.find((p) => p.value === v)?.to;
                       if (to && to !== pathname) void navigate(to);

@@ -40,7 +40,15 @@ export function MenuActions({ actions }: { actions: readonly RowAction[] }) {
   const danger = actions.filter((a) => a.danger);
   const item = (a: RowAction) =>
     a.checked === undefined ? (
-      <MenuItem key={a.label} disabled={a.disabled} onClick={a.onSelect} {...stylex.props(a.danger && styles.danger)}>
+      // the menu's Enter key runs onSelect, never onClick
+      <MenuItem
+        key={a.label}
+        disabled={a.disabled}
+        onSelect={() => {
+          a.onSelect();
+        }}
+        {...stylex.props(a.danger && styles.danger)}
+      >
         {a.icon && <Icon name={glyph(a.icon)} />}
         {a.label}
       </MenuItem>

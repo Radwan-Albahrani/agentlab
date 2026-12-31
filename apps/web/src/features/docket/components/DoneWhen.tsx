@@ -3,6 +3,7 @@ import { colors, font, space, type } from 'liquid-glass-ui-sdk/tokens.stylex';
 import type { IssueCard as DocketCard } from '@agentlab/core/docket';
 import { StatusIcon } from '@/features/docket/components/IssueMarks';
 import { Markdown } from '@/shared/components/Markdown';
+import type { Mentions } from '@/shared/utils/mentions';
 
 const styles = stylex.create({
   root: { display: 'grid', gap: space.sm, minWidth: 0 },
@@ -21,7 +22,15 @@ const styles = stylex.create({
 });
 
 /** When the issue is done: each line with its tick, and its proof once met. */
-export function DoneWhen({ criteria, board }: { criteria: DocketCard['doneWhen']; board: string }) {
+export function DoneWhen({
+  criteria,
+  board,
+  mentions,
+}: {
+  criteria: DocketCard['doneWhen'];
+  board: string;
+  mentions?: Mentions;
+}) {
   return (
     <div {...stylex.props(styles.root)}>
       <p {...stylex.props(styles.head)}>Done when</p>
@@ -40,7 +49,7 @@ export function DoneWhen({ criteria, board }: { criteria: DocketCard['doneWhen']
               {c.text}
               {c.met && (
                 <div {...stylex.props(styles.proof)}>
-                  <Markdown text={c.met} board={board} compact />
+                  <Markdown text={c.met} board={board} mentions={mentions} compact />
                 </div>
               )}
             </div>

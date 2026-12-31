@@ -194,7 +194,7 @@ function Trailing({
       <MenuContent align="end">
         <MenuGroup>
           <MenuItem
-            onClick={() => {
+            onSelect={() => {
               connect('publish');
             }}
           >
@@ -202,7 +202,7 @@ function Trailing({
             {T3_CHOICE_WORDS.publish}
           </MenuItem>
           <MenuItem
-            onClick={() => {
+            onSelect={() => {
               connect('remote');
             }}
           >

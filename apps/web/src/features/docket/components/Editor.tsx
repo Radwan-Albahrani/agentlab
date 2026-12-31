@@ -21,6 +21,7 @@ import {
   matchMentions,
   mentionables,
   mentionQuery,
+  mentionsOf,
   UPLOAD_ACCEPT,
   UPLOAD_MAX,
 } from '@/features/docket/utils/docket';
@@ -41,6 +42,7 @@ import {
 } from '@/features/docket/utils/editing';
 import { AgentMark, PersonMark } from '@agentlab/ui';
 import { Markdown } from '@/shared/components/Markdown';
+import type { Mentions } from '@/shared/utils/mentions';
 import { randomUuid } from '@/shared/utils/uuid';
 
 // Markdown written in a plain text area, Linear's way, for an issue's description and its comments.
@@ -290,7 +292,7 @@ export function Editor({
   const format = (kind: Format) => {
     const el = area.current;
     if (!el) return;
-    el.focus();
+    el.focus({ preventScroll: true });
     const [s, t] = [el.selectionStart, el.selectionEnd];
     if (kind === 'mention') {
       apply(mentionAt(el.value, s, t));
@@ -309,7 +311,7 @@ export function Editor({
   useImperativeHandle(handle, () => ({
     format,
     focus: () => {
-      area.current?.focus();
+      area.current?.focus({ preventScroll: true });
     },
     attach: () => {
       picker.current?.click();
@@ -421,7 +423,7 @@ export function Editor({
     >
       {preview ? (
         <div {...stylex.props(styles.preview, !value.trim() && styles.empty)}>
-          {value.trim() ? <Markdown text={value} board={d.board.id} /> : 'Nothing to preview.'}
+          {value.trim() ? <Markdown text={value} board={d.board.id} mentions={mentionsOf(d)} /> : 'Nothing to preview.'}
         </div>
       ) : (
         <textarea
@@ -570,6 +572,8 @@ const prose = stylex.create({
     display: 'block',
     width: '100%',
     minHeight: 44,
+    // its touch room takes none from a phone's gaps around the line
+    marginBlock: { default: -10, [media.desktop]: 0 },
     paddingInline: 0,
     borderWidth: 0,
     backgroundColor: 'transparent',
@@ -591,11 +595,13 @@ export function Prose({
   board,
   onEdit,
   onToggleTask,
+  mentions,
 }: {
   text: string;
   empty: string;
   /** The Docket board it is on (its Linear uploads load through Docket). */
   board: string;
+  mentions?: Mentions;
   onEdit?: () => void;
   onToggleTask?: (n: number) => unknown;
 }) {
@@ -608,7 +614,7 @@ export function Prose({
   if (!onEdit)
     return (
       <div {...stylex.props(prose.box, prose.still)}>
-        <Markdown text={words} board={board} />
+        <Markdown text={words} board={board} mentions={mentions} />
       </div>
     );
   return (
@@ -619,7 +625,7 @@ export function Prose({
         if (!(e.target as HTMLElement).closest('a, input, button')) onEdit();
       }}
     >
-      <Markdown text={words} board={board} onToggleTask={onToggleTask} />
+      <Markdown text={words} board={board} mentions={mentions} onToggleTask={onToggleTask} />
     </div>
   );
 }

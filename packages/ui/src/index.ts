@@ -46,7 +46,7 @@ export {
   type Tone,
 } from 'liquid-glass-ui-sdk';
 export { useKeyboardUp } from './hooks/useKeyboardUp';
-export { ChipMenu, RowChipGroup, SheetChip, ToggleChip } from './ChipMenu';
+export { AddChip, ChipMenu, RowChipGroup, SheetChip, ToggleChip } from './ChipMenu';
 export { Group } from './Group';
 export { QuickActions } from './QuickActions';
 export { say, sayError } from './feedback';
@@ -100,6 +100,7 @@ export {
   ThreadSeen,
   ThreadTag,
 } from './Thread';
+export { ThreadCard, ThreadComment, ThreadLine, ThreadReply, ThreadSlot, ThreadStatus } from './CommentThread';
 export { SelectionBar } from './SelectionBar';
 export { captureFlip, LiveLine } from './motion';
 export { PinnedComposer } from './PinnedComposer';

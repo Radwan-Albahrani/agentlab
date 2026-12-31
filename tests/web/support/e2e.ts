@@ -242,24 +242,43 @@ export const shotName = (info: TestInfo, path: string) =>
 export const isPhone = (info: TestInfo) => info.project.name.startsWith('phone');
 
 // A keyboard as iOS opens one: the visible viewport shrinks under it while the layout viewport stays. The page's
-// visualViewport is a stand-in that `keyboard(page, px)` raises or lowers.
-export async function fakeKeyboard(page: Page) {
-  await page.addInitScript(() => {
+// visualViewport is a stand-in that `keyboard(page, px)` raises or lowers. `scrolls`: as iOS does too, a field focused
+// by the tap itself (not by focus({ preventScroll: true })) scrolls the page and the visible viewport to be shown.
+export async function fakeKeyboard(page: Page, { scrolls = false } = {}) {
+  await page.addInitScript((jumps) => {
     let up = 0;
+    let top = 0;
+    let quiet: unknown = null;
+    const focus = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'focus')?.value as HTMLElement['focus'];
+    HTMLElement.prototype.focus = new Proxy(focus, {
+      apply(native, field: HTMLElement, args: [FocusOptions?]) {
+        if (args[0]?.preventScroll) quiet = field;
+        Reflect.apply(native, field, args);
+      },
+    });
+    document.addEventListener('focusout', (e) => {
+      if (e.target === quiet) quiet = null;
+    });
     const fake = new EventTarget();
     Object.defineProperties(fake, {
       height: { get: () => window.innerHeight - up },
       width: { get: () => window.innerWidth },
-      offsetTop: { value: 0 },
+      offsetTop: { get: () => top },
       offsetLeft: { value: 0 },
-      pageTop: { get: () => window.scrollY },
+      pageTop: { get: () => window.scrollY + top },
       pageLeft: { value: 0 },
       scale: { value: 1 },
     });
     Object.defineProperty(window, 'visualViewport', { value: fake, configurable: true });
     Object.assign(window, {
       testKeyboard: (px: number) => {
+        const field = document.activeElement?.matches('input, textarea') ? document.activeElement : null;
+        const opens = jumps && px > 0 && up === 0 && field !== null && field !== quiet;
         up = px;
+        if (opens) {
+          window.scrollBy(0, 120);
+          top = 80;
+        } else if (!px) top = 0;
         // drawn too, so a screenshot shows what the keyboard covers; presses go through it
         document.querySelector('[data-test-keyboard]')?.remove();
         if (px) {
@@ -269,9 +288,10 @@ export async function fakeKeyboard(page: Page) {
           document.body.append(keys);
         }
         fake.dispatchEvent(new Event('resize'));
+        if (opens) fake.dispatchEvent(new Event('scroll'));
       },
     });
-  });
+  }, scrolls);
 }
 
 export const keyboard = (page: Page, px: number) =>

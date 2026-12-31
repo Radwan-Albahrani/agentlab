@@ -16,7 +16,7 @@ const styles = stylex.create({
     gap: { default: space.xxxl, [media.desktop]: space.huge },
     minWidth: 0,
   },
-  main: { display: 'grid', gap: { default: space.xxxl, [media.desktop]: space.xxl }, minWidth: 0 },
+  main: { display: 'grid', gap: { default: space.xl, [media.desktop]: space.xxl }, minWidth: 0 },
   rail: {
     position: 'sticky',
     top: 72,
@@ -28,7 +28,13 @@ const styles = stylex.create({
     borderInlineStartStyle: 'solid',
     borderInlineStartColor: colors.line,
   },
-  head: { display: 'grid', gap: { default: space.xl, [media.desktop]: space.md }, minWidth: 0 },
+  head: {
+    display: 'grid',
+    gap: { default: space.xl, [media.desktop]: space.md },
+    // air under a phone's top bar
+    paddingBlockStart: { default: 10, [media.desktop]: 0 },
+    minWidth: 0,
+  },
   title: {
     boxSizing: 'border-box',
     width: '100%',
@@ -55,6 +61,20 @@ const styles = stylex.create({
     overflowWrap: 'anywhere',
   },
   titleText: { marginInline: 0, paddingInline: 0, borderWidth: 0 },
+  titleButton: {
+    appearance: 'none',
+    display: 'block',
+    width: '100%',
+    padding: 0,
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    color: 'inherit',
+    font: 'inherit',
+    letterSpacing: 'inherit',
+    textAlign: 'start',
+    cursor: 'text',
+    outline: { default: 'none', ':focus-visible': `2px solid ${colors.focus}` },
+  },
   section: { display: 'grid', gap: space.md, minWidth: 0 },
   sectionHead: { display: 'flex', alignItems: 'center', gap: space.md, minHeight: size.touch, minWidth: 0 },
   sectionTitle: {
@@ -90,6 +110,17 @@ const styles = stylex.create({
     color: colors.muted,
   },
   actions: { display: { default: 'flex', ':empty': 'none' }, flexWrap: 'wrap', gap: space.md, minWidth: 0 },
+  agentRow: { display: 'grid', gap: space.md, minWidth: 0 },
+  agentLine: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: space.md,
+    minHeight: size.touch,
+    minWidth: 0,
+    color: colors.muted,
+  },
+  agentSaid: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: space.md, flexGrow: 1, minWidth: 0 },
   // the rail: a faint name beside each value, as Linear's desktop has it
   railGroup: { display: 'grid', gap: space.xxs, minWidth: 0 },
   railRow: {
@@ -144,14 +175,31 @@ export function IssueHead({ children }: { children: ReactNode }) {
   return <div {...stylex.props(styles.head)}>{children}</div>;
 }
 
-/** The title as the page's heading, edited in place: saved when it loses focus or on Enter. A viewer's only reads. */
-export function IssueTitle({ title, onSave }: { title: string; onSave?: (title: string) => unknown }) {
+/** The title as the page's heading, edited in place: saved when it loses focus or on Enter. `onOpen`: a tap opens it
+ * elsewhere (a phone's sheet). A viewer's only reads. */
+export function IssueTitle({
+  title,
+  onSave,
+  onOpen,
+}: {
+  title: string;
+  onSave?: (title: string) => unknown;
+  onOpen?: () => void;
+}) {
   const [value, setValue] = useState(title);
   const [was, setWas] = useState(title);
   if (title !== was) {
     setWas(title);
     setValue(title);
   }
+  if (onOpen)
+    return (
+      <h2 {...stylex.props(styles.title, styles.titleText)}>
+        <button type="button" onClick={onOpen} title="Edit the title" {...stylex.props(styles.titleButton)}>
+          {title}
+        </button>
+      </h2>
+    );
   if (!onSave) return <h2 {...stylex.props(styles.title, styles.titleText)}>{title}</h2>;
   const save = () => {
     const next = value.trim();
@@ -226,6 +274,30 @@ export function AgentPanel({ label, children, actions }: { label: string; childr
       </h3>
       {children}
       {actions && <div {...stylex.props(styles.actions)}>{actions}</div>}
+    </section>
+  );
+}
+
+/** A phone's agent with no run: who is on it in one row, its actions at the end; `below` what else it has to say. */
+export function AgentRow({
+  label,
+  children,
+  actions,
+  below,
+}: {
+  label: string;
+  children: ReactNode;
+  actions?: ReactNode;
+  below?: ReactNode;
+}) {
+  return (
+    <section aria-label={label} {...stylex.props(styles.agentRow)}>
+      <div {...stylex.props(styles.agentLine)}>
+        <Icon name="bot" />
+        <div {...stylex.props(styles.agentSaid)}>{children}</div>
+        {actions && <div {...stylex.props(styles.actions)}>{actions}</div>}
+      </div>
+      {below}
     </section>
   );
 }

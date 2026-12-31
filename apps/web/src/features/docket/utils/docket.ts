@@ -14,6 +14,7 @@ import type {
   StatusRole as DocketRole,
   Waits as DocketWaits,
 } from '@agentlab/core/docket';
+import type { Mentions } from '@/shared/utils/mentions';
 import { actorKey as keyOf, compareStatuses, isClosedType, priorityRank } from '@agentlab/core/docket-rules';
 import { ago, capitalize, plural, span, thousands, upcoming } from '@/shared/utils/format';
 import { isT3Link } from '@/shared/utils/t3';
@@ -706,6 +707,14 @@ export function mentionables(d: Pick<DocketBoard, 'members' | 'companions' | 'me
     })),
     ...d.me.agents.map((a) => ({ id: a, handle: a, name: `${a} (your agent)`, kind: 'agent' as const })),
   ].filter((m) => m.handle);
+}
+
+/** The handles shown as mentions on this board, and the viewer's own. */
+export function mentionsOf(d: Pick<DocketBoard, 'members' | 'companions' | 'me'>): Mentions {
+  return {
+    handles: new Set(mentionables(d).map((m) => m.handle.toLowerCase())),
+    me: d.members.find((p) => p.email === d.me.email)?.handle.toLowerCase() ?? '',
+  };
 }
 
 /** The @word the caret is in: where its @ is and what follows it, or null when the caret is not in one. */
