@@ -241,7 +241,7 @@ test('a root tool only the linter runs runs the lints alone; the browser suite�
   expect(commit(tools(playwright))).toEqual({ ...none, web: true, e2e: true });
 });
 
-test('lefthook, which only a person’s push hook runs, reaches no check', () => {
+test('lefthook, which only a person’s git hooks run, reaches no check', () => {
   const before = { ...ROOT_MANIFEST.devDependencies, lefthook: '2.2.4' };
   const read: Reader = (at, path) =>
     path === 'package.json'
