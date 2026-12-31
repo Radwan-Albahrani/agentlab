@@ -1,6 +1,6 @@
 // The waits on a real Valkey (scripts/check.sh ts sets AGENTLAB_TEST_QUEUE): one wait and one delayed resume job, its
 // timer, per stopped run.
-import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Job, Queue, Worker } from 'bullmq';
@@ -40,6 +40,7 @@ afterAll(async () => {
   for (const q of open.toReversed()) await q.close();
 });
 afterEach(() => {
+  mock.restore(); // an outage one test made is over for the next
   for (const close of closers.splice(0)) close();
 });
 
