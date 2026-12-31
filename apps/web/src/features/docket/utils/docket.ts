@@ -147,6 +147,7 @@ export function waitLine(c: Pick<DocketCard, 'wait' | 'assignee' | 'assigneeName
   }
   if (w.why === 'slot')
     return `Waiting for a free slot · ${w.ahead ? `${plural(w.ahead, 'run')} ahead` : 'next in line'}`;
+  if (w.why === 'person') return ''; // the run's own words say who must do what
   if (w.why === 'review') {
     const r = w.review;
     if (r?.state === 'waiting') return r.words;
@@ -174,7 +175,8 @@ export function runNote(c: Queued, now = Date.now()): string {
 /** How a live run is held: paused while it waits for something that will pass, stuck when nothing will. */
 export function runHeld(c: Queued): 'paused' | 'stuck' | undefined {
   if (c.stage !== 'queued') {
-    const stands = c.wait?.why === 'usage' || (c.wait?.why === 'review' && c.wait.review?.state !== 'running');
+    const why = c.wait?.why;
+    const stands = why === 'usage' || why === 'person' || (why === 'review' && c.wait?.review?.state !== 'running');
     return stands ? 'paused' : undefined;
   }
   if (c.waitsOn === 'stuck') return 'stuck';

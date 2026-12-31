@@ -204,6 +204,7 @@ const Met = z.object({ n: z.number().int().min(1), met: z.string().trim().min(1)
 export interface Ending {
   mayEnd?: boolean; // a "result" is taken in place of the pull request (a pull request named wins over it)
   criteria?: readonly { text: string }[]; // what says the issue is done, numbered from 1
+  mayWait?: boolean; // the fix round was for CI alone: "waits" may say its failing checks wait for a person
 }
 
 // The proofs a hand-over gives for the criteria, and what is wrong with them (with `all`, one left out too).
@@ -239,11 +240,16 @@ export function readWork(
   plan: string[],
   covers: number[],
   kind: 'work' | 'fix',
-  { mayEnd = false, criteria = [] }: Ending = {},
-): Handed<Work> {
+  { mayEnd = false, criteria = [], mayWait = false }: Ending = {},
+): Handed<Work> | { outcome: 'waits'; waits: string } {
   const asked = question(got);
   if (asked) return { outcome: 'question', text: asked };
   if (!Object.keys(got).length) return { outcome: 'missing' };
+  const waits = typeof got['waits'] === 'string' ? got['waits'].trim() : '';
+  if (mayWait && waits && got['fixed'] !== true) {
+    if (waits.length <= RUN_TEXT.waits) return { outcome: 'waits', waits };
+    return { outcome: 'partial', missing: [`a shorter "waits": at most ${RUN_TEXT.waits} characters`] };
+  }
   const read = WorkFile.safeParse(got);
   const missing: string[] = [];
   const named = read.success ? read.data.pr : undefined;

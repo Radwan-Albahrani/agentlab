@@ -53,7 +53,7 @@ import { chatsOf } from './effects.ts';
 import type { GitHubFailed, IssueGone, LinkDown, T3Unreachable } from '@/features/runs/errors.ts';
 import { issueOf } from './issue.ts';
 import { handled, set } from './log.ts';
-import type { PullState } from '@/features/github/index.ts';
+import type { FailedCheck, PullState } from '@/features/github/index.ts';
 import { fail } from './owner-events.ts';
 import { handedNow, ownerTalk } from './talk.ts';
 import { earlier } from './resume.ts';
@@ -64,6 +64,7 @@ export const HELD_LOOK_MS = 60_000; // a held run looks for its chat running aga
 const OWNER_LOOK_MS = 5 * 60_000; // a run waiting on its owner's answer looks again this often (their call kicks it)
 const MERGE_LOOK_MS = 60_000; // a PR waiting to merge is looked at this often
 const MERGE_WAITS = 'The merge waits until your chat is done with what you said.';
+const PERSON_WAIT = { why: 'person', until: 0, ahead: 0 } as const; // its failing checks wait for someone
 const PR_LOOK_MS = 60_000; // a run's PR is looked at this often for a merge on GitHub
 const REVIEW_STOPPED_TEXT =
   'You stopped the review, so Docket left it alone. Nudge it to have it reviewed again, or stop the run.';
@@ -653,8 +654,26 @@ function handedOver(
       const covers = coveredBy(run.facts.plan, run.facts.parts);
       // a followed run's follower needs its pull request, and one the run has is never left behind
       const mayEnd = run.dispatch.followed === undefined && !run.facts.pr;
-      const ending = { mayEnd, criteria: run.facts.doneWhen };
+      // a round for CI alone: the review approved with nothing open, and no owner asked for a change since
+      const { rounds, verdict } = run.snapshot.context;
+      const mayWait =
+        stage === 'fixing' &&
+        rounds > 0 &&
+        verdict === 'approve' &&
+        !run.facts.review.open &&
+        run.facts.ci === 'failing';
+      const ending = { mayEnd, criteria: run.facts.doneWhen, mayWait };
       let work = readWork(got, run.facts.plan, covers, stage === 'working' ? 'work' : 'fix', ending);
+      if (work.outcome === 'waits') {
+        const pr = yield* prState(run.facts);
+        const handed = yield* handedNow(run.facts, worktree);
+        const detail = clipWords(`Waiting: ${work.waits}`, RUN_TEXT.detail);
+        yield* event({ type: 'waits' }, { detail, wait: PERSON_WAIT }, (f) => {
+          Object.assign(f, { ci: pr?.ci ?? f.ci, failing: pr?.failing ?? f.failing, handedOver: handed });
+          Object.assign(f, { note: '', talk: false, autoTried: false });
+        });
+        return yield* done;
+      }
       if (work.outcome === 'complete' && !work.pr) {
         const left = yield* workLeft(d, worktree, run.facts.start);
         if (left) work = { outcome: 'partial', missing: [left] };
@@ -814,7 +833,6 @@ function reviewed(
     const failing = ci === 'failing';
     const word = verdict === 'changes' ? 'Review: changes asked.' : `Review: approved${open ? `, ${open} open` : ''}.`;
     const said = `${word} ${summary}${ladder}${failing && verdict === 'approve' ? '\nCI is failing' : ''}`;
-    const name = run.facts.pr ? `${run.facts.pr.repo}#${run.facts.pr.number}` : 'it';
     const rounds = run.snapshot.context.rounds;
     const left = [
       verdict === 'changes' && 'changes asked',
@@ -823,10 +841,7 @@ function reviewed(
     ].filter(Boolean);
     const ask =
       clean && !failing
-        ? {
-            kind: 'merge' as const,
-            text: `Merge ${name}? The review approved it with no open findings, ${ci === 'passing' ? 'CI is green' : 'there is no CI'}, risk ${run.facts.risk}, ${pr?.files.length ?? 0} files changed.`,
-          }
+        ? mergeAsk(run.facts, pr)
         : {
             kind: 'question' as const,
             text: `Still ${left.join(' and ')} after ${rounds} fix rounds: take a look, then answer to go on.`,
@@ -842,6 +857,47 @@ function reviewed(
       },
       'reviewing',
     );
+  });
+}
+
+// What the owner is asked of an approved PR with nothing open whose CI is not failing.
+function mergeAsk(facts: Facts, pr: PullState | undefined): { kind: 'merge'; text: string } {
+  const name = facts.pr ? `${facts.pr.repo}#${facts.pr.number}` : 'it';
+  const ci = pr?.ci === 'passing' ? 'CI is green' : 'there is no CI';
+  return {
+    kind: 'merge',
+    text: `Merge ${name}? The review approved it with no open findings, ${ci}, risk ${facts.risk}, ${pr?.files.length ?? 0} files changed.`,
+  };
+}
+
+// An approved PR whose failing checks wait for a person: once none fails or runs it goes on as a green one; a check
+// failing that did not at the hand-over is a CI fix round (or the owner's, once the rounds ran out).
+function waitingOnPerson(runId: string, run: Loaded, pr: PullState | undefined): Look {
+  return Effect.gen(function* waitingOnPerson() {
+    if (!pr || pr.ci === 'running') return MERGE_LOOK_MS;
+    const key = (c: FailedCheck) => `${c.workflow ?? ''}\n${c.name}`;
+    const known = new Set(run.facts.failing.map(key));
+    const fresh = pr.failing.filter((c) => !known.has(key(c)));
+    const look: Change = (f) => {
+      Object.assign(f, { ci: pr.ci, failing: pr.failing });
+    };
+    if (fresh.length) {
+      const detail = `A check that did not fail before is failing: ${fresh.map((c) => c.name).join(', ')}`;
+      const text = `CI is still failing after ${run.snapshot.context.rounds} fix rounds: take a look, then answer to go on.`;
+      yield* apply(
+        runId,
+        { type: 'checks_failed' },
+        { detail: clipWords(detail, RUN_TEXT.detail), ask: { kind: 'question', text } },
+        look,
+        'merge_ok',
+      );
+    } else if (pr.ci !== 'failing') {
+      // the wait is cleared by a report of its own: Docket takes nothing else from one that clears a wait
+      yield* note(runId, { wait: null });
+      const detail = pr.ci === 'passing' ? 'CI is green' : 'No check is failing';
+      yield* apply(runId, { type: 'wait_over' }, { detail, ask: mergeAsk(run.facts, pr) }, look, 'merge_ok');
+    }
+    return MERGE_LOOK_MS;
   });
 }
 
@@ -986,6 +1042,7 @@ function mergeOk(d: PipelineDeps, runId: string, run: Loaded, looked: PullState 
       yield* apply(runId, { type: 'moved' }, { detail }, fresh, 'merge_ok');
       return MERGE_LOOK_MS;
     }
+    if (run.snapshot.context.waiting) return yield* waitingOnPerson(runId, run, pr);
     const rule = run.snapshot.context.settings.merge;
     if (rule === 'low_risk' && !run.facts.autoTried) {
       const lowRiskNow = lowRisk(run.facts, run.snapshot.context.verdict, pr);

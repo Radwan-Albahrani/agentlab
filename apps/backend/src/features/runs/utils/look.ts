@@ -10,6 +10,7 @@ export interface RunLook {
   pr: Facts['pr'];
   review: { head: string; url: string; summary: string }; // head: the commit its last review saw
   ci: Facts['ci'];
+  waiting: boolean; // approved, but its failing checks wait for a person: not to be merged yet
   card: string; // its issue on the hub ('' : it has none)
   chats: string[]; // its chats in T3, the one that does the work first
   ended: string; // why it stopped or failed
@@ -27,6 +28,7 @@ export function lookAt(run: Loaded): RunLook {
     pr: facts.pr,
     review: { head, url, summary },
     ci: facts.ci,
+    waiting: snapshot.context.waiting,
     card: boardless(run.dispatch) ? '' : run.dispatch.issue.url,
     chats: [chats.work, chats.review].filter(Boolean),
     ended: facts.ended,

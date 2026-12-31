@@ -1506,6 +1506,13 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   A merge that leaves a criterion open (neither marked `by_merge` nor proved) goes to `finishing` instead of `merged`:
   the work chat is asked once for what is left, asks its owner for what it may not do itself, and hands over the proofs,
   which ends the run as `merged`. A split plan's open criteria are left to its later parts.
+- **CI, and a check that waits for a person.** A check counts by its newest run (by workflow and name), and a run
+  cancelled because a later run of its workflow replaced it is no failure (`features/github/utils/gh.ts`; watches read it
+  the same way). Failing CI on an approved PR is a fix round. When every failing check left only waits for a person, the
+  chat changes nothing and hands over `{"waits": "who must do what"}`, taken only when the round was for CI alone. The
+  run goes to `merge_ok` saying so, asks nothing (a follower offers no merge) and reports the wait `person`. It goes on
+  as a green run once no check fails or runs, starts another CI round for a check that did not fail before, and ends if
+  merged on GitHub.
 - **A run's model by size.** The plan sizes the work `simple`, `normal` or `hard`, apart from its risk, per part and
   for a step that differs (missing or odd: normal). With Models → Docket runs on Automatic (the default) the plan is
   written on the standard tier and the go-ahead moves the same chat to the work's tier: quick for a simple, mechanical

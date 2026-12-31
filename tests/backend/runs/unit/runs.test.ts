@@ -251,6 +251,17 @@ describe('a queued run says why it waits', () => {
     expect(shown().wait).toBeNull();
   });
 
+  test('checks waiting for a person are kept with an approved run until a report clears it', async () => {
+    const { w, issue, shown } = await queued();
+    for (const stage of ['planning', 'working', 'pr_open', 'reviewing', 'fixing'] as const)
+      await say(w, issue.id, stage);
+    const person = { why: 'person' as const, until: 0, ahead: 0 };
+    await say(w, issue.id, 'merge_ok', { detail: 'Waiting: Sam must approve.', wait: person });
+    expect(shown()).toMatchObject({ wait: person, note: 'Waiting: Sam must approve.', waitsOn: '' });
+    await say(w, issue.id, 'merge_ok', { detail: '', wait: null });
+    expect(shown().wait).toBeNull();
+  });
+
   test('a free slot on its agent, with how many are ahead', async () => {
     const { w, issue, shown } = await queued();
     await say(w, issue.id, 'queued', { detail: 'attempt 1', wait: { why: 'slot', until: 0, ahead: 2 } });
