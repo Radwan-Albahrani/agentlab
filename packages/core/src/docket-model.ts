@@ -84,17 +84,19 @@ export type Tool = z.infer<typeof Tool>;
 // settle them; failed: it could not go on. A resumed run goes from queued straight to where its last one got to.
 const SIDE = ['blocked', 'stopping', 'failed'] as const;
 export const STAGES = {
-  queued: ['planning', 'plan_ok', 'working', 'pr_open', 'stopping', 'failed'],
+  queued: ['planning', 'plan_ok', 'working', 'pr_open', 'finishing', 'stopping', 'failed'],
   planning: ['plan_ok', 'working', ...SIDE],
   plan_ok: ['working', 'planning', 'stopping', 'failed'],
-  working: ['pr_open', 'merged', ...SIDE],
-  pr_open: ['reviewing', 'working', 'merged', 'stopping', 'failed'],
-  reviewing: ['fixing', 'merge_ok', 'merged', ...SIDE],
-  fixing: ['reviewing', 'merged', ...SIDE],
-  merge_ok: ['merging', 'merged', 'reviewing', 'fixing', 'stopping', 'failed'],
-  merging: ['merged', 'merge_ok', 'fixing', 'failed'],
+  working: ['pr_open', 'merged', 'finishing', 'done', ...SIDE],
+  pr_open: ['reviewing', 'working', 'merged', 'finishing', 'stopping', 'failed'],
+  reviewing: ['fixing', 'merge_ok', 'merged', 'finishing', ...SIDE],
+  fixing: ['reviewing', 'merged', 'finishing', ...SIDE],
+  merge_ok: ['merging', 'merged', 'finishing', 'reviewing', 'fixing', 'stopping', 'failed'],
+  merging: ['merged', 'finishing', 'merge_ok', 'fixing', 'failed'],
+  finishing: ['merged', ...SIDE], // the pull request is merged; its chat does what "done when" still asks
   merged: [],
-  blocked: ['planning', 'working', 'reviewing', 'fixing', 'merged', 'stopping', 'failed'],
+  done: [], // every plan step done with nothing to review or merge: the run ends without a pull request
+  blocked: ['planning', 'working', 'reviewing', 'fixing', 'finishing', 'merged', 'stopping', 'failed'],
   stopping: ['stopped', 'queued'],
   stopped: ['queued'],
   failed: ['queued'],
@@ -132,10 +134,10 @@ export function canHalt(from: Halt | null, to: Halt): boolean {
 
 // The stages a run works in a T3 chat; one whose chat shows no activity for STALL_MS is stuck there until its owner
 // nudges or stops it.
-export const CHAT_STAGES: readonly Stage[] = ['planning', 'working', 'reviewing', 'fixing'];
+export const CHAT_STAGES: readonly Stage[] = ['planning', 'working', 'reviewing', 'fixing', 'finishing'];
 export const STALL_MS = 2 * 3_600_000;
 
-// A run in one of these is still going (a stopping, stopped, failed or merged one is over).
+// A run in one of these is still going (a stopping, stopped, failed, merged or done one is over).
 export const RUNNING: readonly Stage[] = [
   'queued',
   'planning',
@@ -146,6 +148,7 @@ export const RUNNING: readonly Stage[] = [
   'fixing',
   'merge_ok',
   'merging',
+  'finishing',
   'blocked',
 ];
 
@@ -231,7 +234,9 @@ export const ROLE_OF_STAGE: Partial<Record<Stage, StatusRole>> = {
   fixing: 'review',
   merge_ok: 'review',
   merging: 'review',
+  finishing: 'working',
   merged: 'done',
+  done: 'done',
 };
 
 // What a run asks its agent's owner before it goes on; question: a blocked run's question, answered in words;
@@ -254,8 +259,18 @@ export const RUN_TEXT = {
   plan: 35_000, // every step, reason and part title together: what is left of an ask holds their numbering
   detail: 40_000, // a report's words on where the run stands
   summary: 20_000, // a review's
+  result: 8000, // what a run that ends without a pull request did or found
+  criterion: 300, // one of what says the issue is done
+  proof: 1000, // how one of them is met
 } as const;
-export const PLAN_COUNT = { steps: 30, reasons: 10, touches: 100 } as const;
+export const PLAN_COUNT = { steps: 30, reasons: 10, touches: 100, doneWhen: 5 } as const;
+
+// One of what says an issue is done, and the proof that it is met ('' : not yet).
+export const Criterion = z.object({
+  text: z.string().max(RUN_TEXT.criterion),
+  met: z.string().max(RUN_TEXT.proof),
+});
+export type Criterion = z.infer<typeof Criterion>;
 
 const Email = z.string().trim().toLowerCase().pipe(z.email());
 const AgentId = z.string().regex(ID);

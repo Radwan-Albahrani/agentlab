@@ -49,7 +49,7 @@ export const PipelineContext = z.looseObject({
 });
 export type PipelineContext = z.infer<typeof PipelineContext>;
 
-export type ResumeTo = 'plan' | 'work' | 'review';
+export type ResumeTo = 'plan' | 'work' | 'review' | 'finish';
 
 // Whether a plan needs its owner's OK before the work starts.
 export function needsOk(settings: PipelineSettings, risky: boolean): boolean {
@@ -68,6 +68,7 @@ export type PipelineEvent =
   | { type: 'steered' } // what its owner said after the hand-over changes the work: the run goes back to it
   | { type: 'went_on' } // the chat asked about handed its file over before its owner answered
   | { type: 'pr_opened' } // the work was handed over whole, with its PR
+  | { type: 'finished' } // the work (or, after a merge, what was left) was handed over whole with no PR to open
   | { type: 'handed'; outcome: 'partial' | 'missing'; missing?: string[] } // not whole: sent back, then the owner asked
   | { type: 'review_started' }
   | { type: 'review_fallback' } // the companion refused, was late or was withdrawn: the agent's own review chat does it
@@ -78,7 +79,7 @@ export type PipelineEvent =
   | { type: 'moved' } // an approved PR has commits its review did not see: it is reviewed again
   | { type: 'merge_answer'; yes: boolean }
   | { type: 'auto_merge'; lowRisk: boolean } // merge setting low_risk: the agent checked CI, risk and files
-  | { type: 'merged' } // by the run, or by someone on GitHub
+  | { type: 'merged'; open?: boolean } // by the run, or by someone on GitHub (open: "done when" is not all met)
   | { type: 'merge_failed' } // no right to merge, or CI not green: the owner merges on GitHub, the run follows
   | { type: 'stop' }
   | { type: 'fail' }
@@ -107,6 +108,7 @@ export const Effect = z.discriminatedUnion('effect', [
   z.object({ effect: z.literal('prReady') }), // the draft PR out of draft
   z.object({ effect: z.literal('startReview') }), // to the companion, or the agent's own review chat (again after a fix)
   z.object({ effect: z.literal('findings') }), // the review's findings into the work chat
+  z.object({ effect: z.literal('finish') }), // what "done when" still asks after the merge, into the work chat
   z.object({ effect: z.literal('sendBack'), missing: z.array(z.string()) }), // the plan steps a hand-over left out
   z.object({ effect: z.literal('remind') }), // the hand-over a chat ended without
   z.object({ effect: z.literal('carryOn') }), // a turn T3's restart cut and T3 did not continue
@@ -136,8 +138,16 @@ const STEERED = {
   steered: { target: 'fixing', actions: ['resetRounds', owe({ effect: 'endReview' })] },
 } as const;
 const STOPPABLE = { stop: { target: 'stopping' }, fail: { target: 'failed' } } as const;
-// its PR was merged on GitHub before the run got there: over, and a review still going is ended
-const MERGED = { merged: { target: 'merged', actions: owe({ effect: 'endReview' }) } } as const;
+// a merge with "done when" still open goes on in the work chat before the run is over
+const FINISH = owe({ effect: 'finish' });
+// its PR was merged on GitHub before the run got there: a review still going is ended
+const MERGED = {
+  merged: [
+    { guard: 'criteriaOpen', target: 'finishing', actions: [owe({ effect: 'endReview' }), FINISH] },
+    { target: 'merged', actions: owe({ effect: 'endReview' }) },
+  ],
+} as const;
+const MERGED_BY_RUN = [{ guard: 'criteriaOpen', target: 'finishing', actions: FINISH }, { target: 'merged' }] as const;
 const REQUEUE = { requeue: { target: 'queued', actions: 'nextAttempt' } } as const;
 const QUESTION = (from: Stage) => ({ target: 'blocked', actions: { type: 'blockFrom', params: { from } } }) as const;
 
@@ -251,6 +261,13 @@ export const pipeline = setup({
     fromPlanning: ({ context }) => context.blockedFrom === 'planning',
     fromFixing: ({ context }) => context.blockedFrom === 'fixing',
     split: ({ context }) => context.split,
+    criteriaOpen: ({ event }) => event.type === 'merged' && event.open === true,
+    fromFinishing: ({ context }) => context.blockedFrom === 'finishing',
+    // a run asking something after its merge is merged already: the merge seen again is no news
+    mergedOpen: ({ context, event }) =>
+      context.blockedFrom !== 'finishing' && event.type === 'merged' && event.open === true,
+    mergedAnew: ({ context }) => context.blockedFrom !== 'finishing',
+    toFinish: ({ event }) => event.type === 'resumed' && event.to === 'finish',
     toPlan: ({ event }) => event.type === 'resumed' && event.to === 'plan',
     toWork: ({ event }) => event.type === 'resumed' && event.to === 'work',
     sendBackLeft: ({ context, event }) =>
@@ -326,6 +343,7 @@ export const pipeline = setup({
         resumed: [
           { guard: 'toPlan', target: 'plan_ok' },
           { guard: 'toWork', target: 'working', actions: owe({ effect: 'goAhead' }) },
+          { guard: 'toFinish', target: 'finishing', actions: FINISH },
           { target: 'pr_open', actions: owe({ effect: 'prReady' }) },
         ],
         ...STOPPABLE,
@@ -363,6 +381,7 @@ export const pipeline = setup({
       ...watched('working'),
       on: {
         pr_opened: { target: 'pr_open', actions: owe({ effect: 'prReady' }) },
+        finished: { target: 'done' },
         question: QUESTION('working'),
         ...MERGED,
         ...STOPPABLE,
@@ -410,7 +429,7 @@ export const pipeline = setup({
       on: {
         merge_answer: [{ guard: 'mergeYes', target: 'merging', actions: owe({ effect: 'merge' }) }, {}], // a no leaves it open
         auto_merge: { guard: 'mayAutoMerge', target: 'merging', actions: owe({ effect: 'merge' }) },
-        merged: { target: 'merged' },
+        merged: MERGED_BY_RUN,
         moved: { target: 'reviewing', actions: ['countReview', owe({ effect: 'startReview' })] },
         ...STEERED,
         ...STOPPABLE,
@@ -418,13 +437,22 @@ export const pipeline = setup({
     },
     merging: {
       on: {
-        merged: { target: 'merged' },
+        merged: MERGED_BY_RUN,
         merge_failed: { target: 'merge_ok' },
         ...STEERED,
         fail: { target: 'failed' },
       },
     },
+    finishing: {
+      ...watched('finishing'),
+      on: {
+        finished: { target: 'merged' },
+        question: QUESTION('finishing'),
+        ...STOPPABLE,
+      },
+    },
     merged: { type: 'final' },
+    done: { type: 'final' },
     blocked: {
       on: {
         // the owner's answer goes back to where the question came from; after the fix rounds ran out, to a new fix
@@ -432,6 +460,7 @@ export const pipeline = setup({
           { guard: 'fromReview', target: 'fixing', actions: ['resetRounds', ANSWER] },
           { guard: 'fromPlanning', target: 'planning', actions: ANSWER },
           { guard: 'fromFixing', target: 'fixing', actions: ANSWER },
+          { guard: 'fromFinishing', target: 'finishing', actions: ANSWER },
           { target: 'working', actions: ANSWER },
         ],
         // the same way, with nothing to tell the chat
@@ -439,9 +468,13 @@ export const pipeline = setup({
           { guard: 'fromReview', target: 'fixing', actions: 'resetRounds' },
           { guard: 'fromPlanning', target: 'planning' },
           { guard: 'fromFixing', target: 'fixing' },
+          { guard: 'fromFinishing', target: 'finishing' },
           { target: 'working' },
         ],
-        ...MERGED,
+        merged: [
+          { guard: 'mergedOpen', target: 'finishing', actions: [owe({ effect: 'endReview' }), FINISH] },
+          { guard: 'mergedAnew', target: 'merged', actions: owe({ effect: 'endReview' }) },
+        ],
         ...STOPPABLE,
       },
     },

@@ -44,6 +44,7 @@ export class InboxNoticesService extends Context.Service<
       from: { type: string } | undefined,
       to: { type: string },
       by: string,
+      comment?: string,
     ) => Effect.Effect<void>;
     readonly docketInbox: (email: string, limit?: number) => Effect.Effect<Output<typeof docket.inbox>>;
     // one of the person's notices read or unread again; false when it isn't theirs
@@ -154,13 +155,15 @@ export class InboxNoticesService extends Context.Service<
       unreadOf,
       addNotice,
       followers,
-      tellClosed: (issue, board, from, to, by) =>
+      tellClosed: (issue, board, from, to, by, comment) =>
         Effect.gen(function* closed() {
           if (!isClosedType(to.type) || from?.type === to.type) return;
           for (const email of yield* followers(issue.id)) {
             const reads = yield* Effect.orDie(access.canRead({ kind: 'person', email, admin: false }, issue));
             if (!reads) continue;
-            yield* addNotice({ person: email, board, issue, kind: 'status', by, canceled: to.type === 'canceled' });
+            const quoted = comment ? { comment } : {};
+            const canceled = to.type === 'canceled';
+            yield* addNotice({ person: email, board, issue, kind: 'status', by, canceled, ...quoted });
           }
         }),
       docketInbox: (email, limit = 100) =>

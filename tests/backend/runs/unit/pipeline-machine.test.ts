@@ -74,6 +74,12 @@ describe('the pipeline machine', () => {
     expect(done.status).toBe('done');
   });
 
+  test('work handed over with a result and no pull request ends it', () => {
+    const snap = run([{ type: 'begin' }, { type: 'planned', risky: false }, { type: 'finished' }]);
+    expect(stageOf(snap)).toBe('done');
+    expect(snap.status).toBe('done');
+  });
+
   test('a risky plan waits for the OK; plans "always" always waits, "never" never', () => {
     expect(stageOf(run([{ type: 'begin' }, { type: 'planned', risky: true }]))).toBe('plan_ok');
     expect(askOf(run([{ type: 'begin' }, { type: 'planned', risky: true }]))).toBe('plan');
@@ -307,7 +313,8 @@ describe('the pipeline machine', () => {
 });
 
 describe('a chat that goes quiet', () => {
-  const to: Record<'planning' | 'working' | 'reviewing' | 'fixing', PipelineEvent[]> = {
+  const to: Record<'planning' | 'working' | 'reviewing' | 'fixing' | 'finishing', PipelineEvent[]> = {
+    finishing: [{ type: 'begin' }, { type: 'planned', risky: false }, { type: 'merged', open: true }],
     planning: [{ type: 'begin' }],
     working: [{ type: 'begin' }, { type: 'planned', risky: false }],
     reviewing: [

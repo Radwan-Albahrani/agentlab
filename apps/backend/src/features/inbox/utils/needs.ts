@@ -623,7 +623,7 @@ function noticeLine(n: DocketNotice): [badge: NeedBadge, line: string] {
     case 'invite':
       return ['invite', `${n.by} added you to the board`];
     case 'status':
-      return n.canceled ? ['canceled', `${n.by} canceled it`] : ['done', `${n.by} marked it done`];
+      return n.canceled ? ['canceled', `${n.by} canceled it`] : ['done', `${n.by} marked it done${said}`];
     case 'ask':
       return ['question', `${n.by} waits on you`];
   }

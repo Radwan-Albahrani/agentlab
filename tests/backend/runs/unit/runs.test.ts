@@ -6,7 +6,7 @@ import { toDocket } from '@agentlab/core/docket-link';
 import { Effect } from 'effect';
 import { docketInbox as inbox, docketNeeds as needs } from '#tests/backend/support/docket/inbox.ts';
 import { setGrant, setPipeline, setProjects } from '#tests/backend/support/docket/legacy/boards.ts';
-import { comment } from '#tests/backend/support/docket/legacy/comments.ts';
+import { comment, commentsOf } from '#tests/backend/support/docket/legacy/comments.ts';
 import {
   addLink,
   archiveIssue,
@@ -494,6 +494,50 @@ describe('a run’s reports', () => {
     expect(w.jobs.calls('stopRun')).toHaveLength(1);
     expect(runOf(w.ctx, w.ctx.issues.get(issue.id))?.stage).toBe('stopping');
     expect(runOf(w.ctx, w.ctx.issues.get(next.id))?.stage).toBe('queued');
+  });
+});
+
+describe('a run that ends without a pull request', () => {
+  test('moves the issue to Done, keeps its result and criteria, and comments once however often it is told', async () => {
+    const { w, board, role } = await setup();
+    const issue = await createIssue(w.ctx, person(IDRIS), board, {
+      title: 'File the ticket',
+      assignee: IDRISS,
+      status: role('ready'),
+    });
+    const open = [{ text: 'The ticket exists and is assigned to Sam', met: '' }];
+    await say(w, issue.id, 'working', { noPr: true, doneWhen: open });
+    expect(card(w.ctx, w.ctx.issues.get(issue.id), board, IDRIS)).toMatchObject({ noPr: true, doneWhen: open });
+
+    const doneWhen = [{ text: open[0]?.text ?? '', met: 'ACME-12, assigned to Sam' }];
+    const link = linkHandlers(w, 'idris');
+    const report = {
+      runId: runId(w, issue.id),
+      seq: 40,
+      stage: 'done' as const,
+      atMs: w.clock.now + 1,
+      detail: 'No pull request needed.',
+      noPr: true,
+      result: 'Filed ACME-12.',
+      doneWhen,
+      said: 'Filed ACME-12.\n\nDone when:\n\n- **The ticket exists and is assigned to Sam**',
+    };
+    w.jobs.notified.length = 0;
+    await link.report(report);
+    await link.report(report); // the outbox sends it again after a restart
+    expect(w.ctx.issues.get(issue.id).status).toBe(role('done'));
+    expect(card(w.ctx, w.ctx.issues.get(issue.id), board, IDRIS)).toMatchObject({
+      stage: 'done',
+      pr: null,
+      result: 'Filed ACME-12.',
+      doneWhen,
+      watcher: '',
+      ask: null,
+      waitsOn: '',
+    });
+    const comments = commentsOf(w.ctx, issue.id);
+    expect(comments.filter((c) => c.body === report.said)).toHaveLength(1);
+    expect(w.jobs.notified.map((n) => [n.person, n.kind])).toEqual([[IDRIS, 'status']]);
   });
 });
 

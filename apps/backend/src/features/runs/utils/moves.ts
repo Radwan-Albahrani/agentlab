@@ -27,6 +27,7 @@ import type { Binding } from './run-chats.ts';
 import { laneOf, type Lane, type Owed, type ReportInput } from './owed.ts';
 import {
   chatOf,
+  doneComment,
   factsFrom,
   HALT_RETRY_MS,
   messageOf,
@@ -255,6 +256,10 @@ function reportOf(
     atMs: now,
     detail: clipWords(report.detail ?? '', RUN_TEXT.detail),
     ...(pr ? { pr } : {}),
+    noPr: run.facts.noPr,
+    result: run.facts.result,
+    doneWhen: run.facts.doneWhen.map(({ text, met }) => ({ text, met })),
+    ...(stage === 'done' || (stage === 'merged' && run.facts.finished) ? { said: doneComment(run.facts) } : {}),
     ...(!answered && asks === report.ask?.kind
       ? { ask: { kind: report.ask.kind, text: clipWords(report.ask.text, ASK_MAX) } }
       : {}),

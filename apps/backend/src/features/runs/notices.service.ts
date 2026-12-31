@@ -20,6 +20,7 @@ interface Api {
     from: { type: string } | undefined,
     to: { type: string },
     by: string,
+    comment?: string,
   ) => Effect.Effect<void>;
 }
 

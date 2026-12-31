@@ -7,7 +7,7 @@ import { Context, Effect, Layer } from 'effect';
 import type { z } from 'zod';
 import { DocketBase } from '@/core/docket-base.ts';
 import { DocketJobs } from '@/core/docket-jobs.ts';
-import { watchablePr } from '@/core/utils/docket-runs.ts';
+import { saidCommentId, watchablePr } from '@/core/utils/docket-runs.ts';
 import { BoardsAccessService, BoardsService } from '@/features/boards/index.ts';
 import { authorKey, CommentsRepository, linearName } from '@/features/comments/index.ts';
 import { boundComments } from './utils/comments.ts';
@@ -117,6 +117,9 @@ export class RunsReportService extends Context.Service<
             stage: input.stage,
             detail: waitOnly ? run.detail : input.detail,
             ...(input.pr ? { pr: input.pr } : {}),
+            ...(input.noPr !== undefined ? { noPr: input.noPr } : {}),
+            ...(input.result !== undefined ? { result: input.result } : {}),
+            ...(input.doneWhen !== undefined ? { doneWhen: input.doneWhen } : {}),
             ...(input.picked !== undefined ? { picked: input.picked } : {}),
             ask: waitOnly ? run.ask : ask,
             halt: waitOnly ? run.halt : halt,
@@ -137,8 +140,12 @@ export class RunsReportService extends Context.Service<
           if (halt && halt.state !== run.halt?.state) {
             yield* issues.log(issue.id, 'halt', by, run.halt?.state ?? '', halt.state, halt.why);
           }
-          if ((yield* current.runOf(issue))?.id === run.id) yield* following.follow(issue, board, input.stage, by);
-          if (input.stage === 'merged') yield* card.released(issue.id);
+          // the notice that it is done quotes the comment the agent's last word becomes (controller.ts posts it)
+          const said = input.said ? saidCommentId(run.id, run.attempt) : undefined;
+          if ((yield* current.runOf(issue))?.id === run.id) {
+            yield* following.follow(issue, board, input.stage, by, said);
+          }
+          if (input.stage === 'merged' || input.stage === 'done') yield* card.released(issue.id);
           const owner = yield* access.ownerOf(agent);
           if (ask && owner && (run.ask?.kind !== ask.kind || run.ask.text !== ask.text)) {
             yield* issues.log(issue.id, 'asked', by, '', '', `${ask.kind}: ${clipWords(ask.text, 300)}`);

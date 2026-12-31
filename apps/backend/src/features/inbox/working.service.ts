@@ -87,7 +87,7 @@ export class InboxWorkingService extends Context.Service<
         Effect.gen(function* ended() {
           const mine = yield* access.agentsOf(email);
           const out: EndedRun[] = [];
-          for (const r of runs.ofAgents(mine, ['merged', 'stopped', 'failed'])) {
+          for (const r of runs.ofAgents(mine, ['merged', 'done', 'stopped', 'failed'])) {
             if (out.length >= ENDED_SHOWN) break;
             const at = yield* seen(email, r.issue);
             const stage = r.stage as EndedRun['stage'];

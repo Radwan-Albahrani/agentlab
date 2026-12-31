@@ -32,7 +32,7 @@ export function earlier(
       dispatch.earlier,
     );
     for (const r of rows) {
-      if (r.stage === 'merged' || (r.runId !== runId && !isOver(r.stage as never))) continue;
+      if (r.stage === 'merged' || r.stage === 'done' || (r.runId !== runId && !isOver(r.stage as never))) continue;
       const facts = factsFrom(r.facts);
       const thread = facts.plan.length ? planChatOf(r.chats) : '';
       if (!thread || facts.ended === 'plan declined') continue;
@@ -45,7 +45,7 @@ export function earlier(
   });
 }
 
-const RESUMABLE = { plan: 'plan', work: 'approved', review: 'review' } as const;
+const RESUMABLE = { plan: 'plan', work: 'approved', review: 'review', finish: 'approved' } as const;
 
 // What an over run's issue can be taken back to, if T3 still has the chat of its plan.
 export function resumableOf(

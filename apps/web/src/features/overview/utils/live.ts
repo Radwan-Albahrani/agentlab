@@ -1,4 +1,4 @@
-import { isRunning, runHeld, runLabel, runNote, STEPS, stepOf } from '@/features/docket';
+import { isRunning, runHeld, runLabel, runNote, stepsOf } from '@/features/docket';
 import type { IssueCard as DocketCard, WorkingRun } from '@agentlab/core/docket';
 import type { NowAgent, NowBoard, RunningChat, WorkingRow } from '@agentlab/core/hub';
 import { agentState, chatSince, chatTitle } from '@/shared/utils/agentState';
@@ -37,6 +37,7 @@ const elapsedSince = (since: number, now: number) =>
 
 function fromRun({ card: c }: WorkingRun, now: number): Live {
   const held = runHeld(c);
+  const steps = stepsOf(c);
   return {
     key: c.id,
     agent: agentOf(c),
@@ -45,8 +46,8 @@ function fromRun({ card: c }: WorkingRun, now: number): Live {
     waiting: c.waitsOn === 'you',
     ...(held ? { held, quiet: held === 'paused' } : {}),
     elapsed: elapsedSince(c.ran ?? c.entered, now),
-    steps: STEPS,
-    at: Math.min(stepOf(c), STEPS.length - 1),
+    steps: steps.names,
+    at: Math.min(steps.at, steps.names.length - 1),
     to: `/docket/${c.identifier}`,
   };
 }

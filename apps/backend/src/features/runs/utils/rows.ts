@@ -19,6 +19,9 @@ export function toRun(c: RunColumns): RunRow {
     detail: c.detail,
     picked: c.picked,
     pr: c.prUrl ? { repo: c.prRepo, number: c.prNumber, url: c.prUrl } : null,
+    noPr: c.noPr,
+    result: c.result,
+    doneWhen: c.doneWhen,
     ask: c.askKind ? { kind: c.askKind, text: c.askText, at: c.askMs } : null,
     halt: c.haltState ? { state: c.haltState, why: c.haltWhy, at: c.haltMs } : null,
     wait: c.waitKind
@@ -52,6 +55,9 @@ export function toColumns(patch: Partial<RunRow>): Partial<RunColumns> {
   if (patch.detail !== undefined) out.detail = patch.detail;
   if (patch.picked !== undefined) out.picked = patch.picked;
   if (patch.pr !== undefined) Object.assign(out, prColumns(patch.pr));
+  if (patch.noPr !== undefined) out.noPr = patch.noPr;
+  if (patch.result !== undefined) out.result = patch.result;
+  if (patch.doneWhen !== undefined) out.doneWhen = patch.doneWhen;
   if (patch.ask !== undefined) Object.assign(out, askColumns(patch.ask));
   if (patch.halt !== undefined) Object.assign(out, haltColumns(patch.halt));
   if (patch.wait !== undefined) Object.assign(out, waitColumns(patch.wait));

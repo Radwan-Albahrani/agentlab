@@ -9,7 +9,7 @@ import { OFFLINE_GIVE_UP_MS, OFFLINE_LIMIT_MS } from '@agentlab/core/passing';
 import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { network, networkError } from '@/core/utils/network.ts';
 import { CONTINUES, haltOf, needsOk, stageOf, stuckOf, type PipelineEvent } from '@/features/runs/machine.ts';
-import { askedStronger, coveredBy, readPlan, readReview, readWork } from './handoff.ts';
+import { askedStronger, coveredBy, readMet, readPlan, readReview, readWork } from './handoff.ts';
 import { follow, observed, restoreTurn, saveTurn } from '@/features/runs/turn.machine.ts';
 import { ASK_MAX } from '@agentlab/core/docket-link';
 import { longWaitNote, waitedLong, waitingWords, type Waiting } from '@agentlab/core/bridge';
@@ -32,6 +32,9 @@ import {
   CI_WAITS,
   holdText,
   lowRisk,
+  mergedDetail,
+  metByMerge,
+  openCriteria,
   planText,
   resumeTo,
   reviewId,
@@ -105,8 +108,11 @@ function lookAtPr(runId: string, run: Loaded, now = false): Effect.Effect<PullSt
     if (pr?.state === 'MERGED') {
       const over: Change = (f) => {
         Object.assign(f, { note: '', holding: '', talk: false, wait: '', waitOn: '' });
+        metByMerge(f);
       };
-      yield* apply(runId, { type: 'merged' }, { detail: 'merged on GitHub' }, over, stageOf(run.snapshot));
+      const open = openCriteria(run.facts).length > 0;
+      const detail = mergedDetail(run.facts, 'merged on GitHub');
+      yield* apply(runId, { type: 'merged', open }, { detail }, over, stageOf(run.snapshot));
     }
     return pr;
   });
@@ -124,6 +130,7 @@ function ticked(d: PipelineDeps, runId: string, run: Loaded): Look {
       case 'working':
       case 'fixing':
       case 'reviewing':
+      case 'finishing':
         return yield* chatStage(d, runId, run);
       case 'pr_open': // its prReady effect moves it on
         yield* ownerTalk(runId, run);
@@ -141,6 +148,7 @@ function ticked(d: PipelineDeps, runId: string, run: Loaded): Look {
         return yield* halting(d, runId, run);
       case 'stopped':
       case 'merged':
+      case 'done':
         return undefined;
     }
   });
@@ -178,7 +186,12 @@ function queued(d: PipelineDeps, runId: string, run: Loaded): Look {
     if (back) {
       const to = resumeTo(back);
       const facts = back.facts;
-      const words = { plan: 'its plan, for your OK', work: 'the work', review: 'its review' }[to];
+      const words = {
+        plan: 'its plan, for your OK',
+        work: 'the work',
+        review: 'its review',
+        finish: 'what is left after the merge',
+      }[to];
       yield* apply(
         runId,
         { type: 'resumed', to },
@@ -188,14 +201,17 @@ function queued(d: PipelineDeps, runId: string, run: Loaded): Look {
           ask: { kind: 'plan', text: planText(facts, sizeLine(d, facts)) },
         },
         (f, chats) => {
-          const { project, picked, plan: steps, parts, risk, reasons, touches } = facts;
-          Object.assign(f, { project, picked, plan: steps, parts, risk, reasons, touches, resumed: true });
+          const { project, picked, plan: steps, parts, risk, reasons, touches, noPr, start } = facts;
+          Object.assign(f, { project, picked, plan: steps, parts, risk, reasons, touches, noPr, start, resumed: true });
+          const { criteriaAsked, doneWhen } = facts;
+          Object.assign(f, { criteriaAsked, doneWhen });
           const { objections, told, size, build, tier, climbs } = facts; // what its chat was told and runs on
           Object.assign(f, { objections, told, size, build, tier, climbs });
           Object.assign(f, { approved: back.approved, turns: {}, holding: '' });
           Object.assign(chats, { work: back.thread, plan: '' }); // its plan is in the chat it went back to
           f.branch = facts.branch; // its chat's worktree stays on it, whatever the issue is called now
           if (to === 'review') Object.assign(f, { pr: facts.pr, handed: 'complete' });
+          if (to === 'finish') Object.assign(f, { pr: facts.pr, handed: 'complete', merged: true });
         },
         'queued',
       );
@@ -220,7 +236,8 @@ function queued(d: PipelineDeps, runId: string, run: Loaded): Look {
       { picked: found.why },
       (f) => {
         Object.assign(f, { project: found.folder, picked: found.why, note: '', plan: [], parts: [], approved: false });
-        Object.assign(f, { holding: '', pr: null }); // a new plan has no PR yet
+        Object.assign(f, { holding: '', pr: null, noPr: false, result: '', start: '' }); // a new plan has no end yet
+        Object.assign(f, { criteriaAsked: false, doneWhen: [], merged: false, finished: false });
       },
       'queued',
     );
@@ -512,9 +529,13 @@ function handedOver(
         },
         stage,
       );
-    const what = { planning: 'its plan', working: 'its work', fixing: 'its fixes', reviewing: 'its verdict' }[
-      stage as 'planning'
-    ];
+    const what = {
+      planning: 'its plan',
+      working: 'its work',
+      fixing: 'its fixes',
+      reviewing: 'its verdict',
+      finishing: 'what was left',
+    }[stage as 'planning'];
     const missing = {
       detail: `The chat ended without handing over ${what}: reminded it`,
       ask: { kind: 'question' as const, text: `The chat ended without handing over ${what} twice. Answer to go on.` },
@@ -565,7 +586,7 @@ function handedOver(
       return yield* done;
     }
     if (stage === 'planning') {
-      const plan = readPlan(got);
+      const plan = readPlan(got, run.facts.criteriaAsked);
       if (plan.outcome === 'partial') {
         const long = plan.missing.join('; ');
         yield* set({ decision: { why: `plan too long: ${long}` } });
@@ -594,6 +615,10 @@ function handedOver(
         mechanical: p.mechanical,
         steps: p.step_complexity,
       };
+      // where the worktree was before any work, to tell later what the run made there
+      const start =
+        run.facts.start ||
+        ((worktree ? yield* Effect.promise(() => d.workspace.checkout(worktree, '')) : undefined)?.head ?? '');
       const read = {
         plan: p.plan,
         risk: p.risk,
@@ -602,6 +627,11 @@ function handedOver(
         parts,
         size,
         build: '' as const,
+        noPr: p.no_pr && run.dispatch.followed === undefined, // a followed run always ends in a pull request
+        start,
+        doneWhen: run.facts.criteriaAsked
+          ? p.done_when.map((c) => ({ text: c.text, byMerge: c.by_merge, met: '' }))
+          : [],
       };
       const facts = { ...run.facts, ...read };
       const text = planText(facts, sizeLine(d, facts));
@@ -621,7 +651,14 @@ function handedOver(
     }
     if (stage === 'working' || stage === 'fixing') {
       const covers = coveredBy(run.facts.plan, run.facts.parts);
-      const work = readWork(got, run.facts.plan, covers, stage === 'working' ? 'work' : 'fix');
+      // a followed run's follower needs its pull request, and one the run has is never left behind
+      const mayEnd = run.dispatch.followed === undefined && !run.facts.pr;
+      const ending = { mayEnd, criteria: run.facts.doneWhen };
+      let work = readWork(got, run.facts.plan, covers, stage === 'working' ? 'work' : 'fix', ending);
+      if (work.outcome === 'complete' && !work.pr) {
+        const left = yield* workLeft(d, worktree, run.facts.start);
+        if (left) work = { outcome: 'partial', missing: [left] };
+      }
       if (work.outcome === 'missing') {
         yield* event({ type: 'handed', outcome: 'missing' }, missing);
         return;
@@ -643,14 +680,28 @@ function handedOver(
         return yield* done;
       }
       if (work.outcome !== 'complete') return;
-      const handed = yield* handedNow({ ...run.facts, pr: work.pr }, worktree);
+      const moved = work.moved.length ? ` Moved: ${work.moved.map((m) => `${m.step} to ${m.issue}`).join(', ')}.` : '';
+      const named = work.pr;
+      const proofs = work.met;
+      const prove = (f: Facts) => {
+        f.doneWhen = f.doneWhen.map((c, i) => ({ ...c, met: proofs.find((p) => p.n === i + 1)?.met ?? c.met }));
+      };
+      if (!named) {
+        const result = work.result;
+        yield* event({ type: 'finished' }, { detail: `No pull request needed.${moved}` }, (f) => {
+          prove(f);
+          Object.assign(f, { result, noPr: true, handed: 'complete', moved: work.moved, note: '', talk: false });
+        });
+        return yield* done;
+      }
+      const handed = yield* handedNow({ ...run.facts, pr: named }, worktree);
       const change = (f: Facts) => {
-        Object.assign(f, { pr: work.pr.url ? work.pr : { ...work.pr, url: f.pr?.url ?? '' }, note: '' });
+        prove(f);
+        Object.assign(f, { pr: named.url ? named : { ...named, url: f.pr?.url ?? '' }, note: '', noPr: false });
         Object.assign(f, { handedOver: handed, talk: false });
         f.branch ||= `docket/${run.dispatch.issue.identifier.toLowerCase()}`;
         if (stage === 'working') Object.assign(f, { handed: 'complete', moved: work.moved });
       };
-      const moved = work.moved.length ? ` Moved: ${work.moved.map((m) => `${m.step} to ${m.issue}`).join(', ')}.` : '';
       if (stage === 'fixing') {
         const rounds = run.snapshot.context.rounds;
         yield* event(
@@ -659,9 +710,27 @@ function handedOver(
           change,
         );
       } else {
-        const pr = work.pr;
-        yield* event({ type: 'pr_opened' }, { detail: `${pr.repo}#${pr.number}${moved}`, pr }, change);
+        yield* event({ type: 'pr_opened' }, { detail: `${named.repo}#${named.number}${moved}`, pr: named }, change);
       }
+      return yield* done;
+    }
+    if (stage === 'finishing') {
+      const proofs = readMet(got, run.facts.doneWhen, true);
+      if (proofs.missing.length) {
+        const left = proofs.missing.join('; ');
+        yield* event(
+          { type: 'handed', outcome: 'partial', missing: proofs.missing },
+          {
+            detail: clipWords(`Still to meet: ${left}. Sent it back.`, RUN_TEXT.detail),
+            ask: { kind: 'question', text: clipWords(`Still to meet: ${left}. Answer to go on.`, ASK_MAX) },
+          },
+        );
+        return yield* done;
+      }
+      yield* event({ type: 'finished' }, { detail: 'What was left after the merge is done.' }, (f) => {
+        f.doneWhen = f.doneWhen.map((c, i) => ({ ...c, met: proofs.met.find((p) => p.n === i + 1)?.met ?? c.met }));
+        Object.assign(f, { finished: true, note: '', talk: false });
+      });
       return yield* done;
     }
     // reviewing, in the agent's own review chat
@@ -685,6 +754,15 @@ function handedOver(
       };
     });
     yield* done;
+  });
+}
+
+// What the run's worktree holds that ending with no pull request would leave behind ('' : nothing).
+function workLeft(d: PipelineDeps, worktree: string, start: string): Effect.Effect<string> {
+  return Effect.gen(function* workLeft() {
+    const tree = worktree ? yield* Effect.promise(() => d.workspace.checkout(worktree, start, true)) : undefined;
+    if (!tree) return 'a worktree Docket can read, to see it holds no changes';
+    return tree.dirty.length || tree.ahead ? 'a pull request for the changes in your worktree (or drop them)' : '';
   });
 }
 

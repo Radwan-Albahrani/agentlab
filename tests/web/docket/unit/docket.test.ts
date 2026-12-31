@@ -51,7 +51,9 @@ import {
   stageTone,
   statusMark,
   stepFocus,
+  stageLabel,
   stepOf,
+  stepsOf,
 } from '@/features/docket/utils/docket';
 import { clock, upcoming } from '@/shared/utils/format';
 
@@ -93,6 +95,9 @@ const card = (over: Partial<DocketCard>): DocketCard => ({
   ask: null,
   pr: null,
   note: '',
+  noPr: false,
+  doneWhen: [],
+  result: '',
   wait: null,
   ran: null,
   picked: '',
@@ -271,6 +276,19 @@ describe('docket', () => {
       ['', ['n', 'd']],
     ]);
     expect(shape(groupCards(board, 'status', 'due', STATUSES, ME)).at(-1)).toEqual(['done', ['d']]);
+  });
+
+  it('shows a run without a pull request as plan, work and Done', () => {
+    const names = ['Plan', 'Work', 'Done'];
+    expect(stepsOf(card({ stage: 'plan_ok', noPr: true }))).toEqual({ names, at: 0 });
+    expect(stepsOf(card({ stage: 'blocked', noPr: true }))).toEqual({ names, at: 1 });
+    expect(stepsOf(card({ stage: 'done', noPr: true }))).toEqual({ names, at: 3 });
+    expect(stepsOf(card({ stage: 'working' })).names).toContain('Review');
+    const finishing = stepsOf(card({ stage: 'finishing' }));
+    expect(finishing.names.at(-1)).toBe('Done');
+    expect(finishing.at).toBe(5);
+    expect(stageLabel('done')).toBe('Done');
+    expect(stageTone(card({ stage: 'done' }))).toBe('ok');
   });
 
   it('reads a run: its step and its tone', () => {

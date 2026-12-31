@@ -725,6 +725,72 @@ for (const phone of [false, true]) {
   });
 }
 
+const TICKET = 'The ticket exists in the team’s tracker and is assigned to Sam';
+const LINKED = 'The issue links to the ticket';
+const FILED = { text: TICKET, met: '[ACME-12](https://example.com/ACME-12), assigned to Sam' };
+
+for (const phone of [false, true]) {
+  test(`a run says when its issue is done and may end without a pull request, ${phone ? 'on a phone at 390 and 320 @phone' : 'at 1440'}`, async ({
+    page,
+  }, info) => {
+    const errors = await fresh(page);
+    const theme = info.project.name.endsWith('dark') ? 'dark' : 'light';
+    const docket = docketOf(info.project.use.baseURL ?? '');
+    const say = async (data: object) => {
+      expect((await page.request.post(`${docket}/test/report`, { data })).ok()).toBe(true);
+    };
+    const show = async (issue: string, name: string, said: string) => {
+      for (const width of phone ? [390, 320] : [1440]) {
+        await page.setViewportSize({ width, height: phone ? 844 : 900 });
+        await open(page, undefined, `/docket/${issue}`);
+        await expect(page.getByRole('main').getByText(said).first()).toBeVisible();
+        if (shots) await page.screenshot({ path: `${shots}/${name}-${width}-${theme}.png`, fullPage: true });
+      }
+    };
+    expect((await page.request.post(`${docket}/test/queue`, { data: { issue: 'ENG-8' } })).ok()).toBe(true);
+    const open2 = [
+      { text: TICKET, met: '' },
+      { text: LINKED, met: '' },
+    ];
+    const plan =
+      'Risk: low\n\nSimple: built with the quick model.\n\nEnds without a pull request.\n\n' +
+      `1. Write the ticket\n2. Link it here\n\nDone when:\n\n- ${TICKET}\n- ${LINKED}\n\nWhy:\n\n- No code changes`;
+    await say({ issue: 'ENG-8', stage: 'planning', detail: '' });
+    await say({
+      issue: 'ENG-8',
+      stage: 'plan_ok',
+      detail: 'Plan',
+      noPr: true,
+      doneWhen: open2,
+      ask: { kind: 'plan', text: plan },
+    });
+    await show('ENG-8', 'plan-no-pr', 'Ends without a pull request.');
+    await say({ issue: 'ENG-8', stage: 'working', detail: '' });
+    await say({
+      issue: 'ENG-8',
+      stage: 'done',
+      detail: 'No pull request needed.',
+      noPr: true,
+      result: 'Filed **ACME-12** with the steps to reproduce, the logs and what was ruled out.',
+      doneWhen: [FILED, { text: LINKED, met: 'Added under Links' }],
+    });
+    await show('ENG-8', 'done-no-pr', 'Added under Links');
+
+    await say({
+      issue: 'ENG-5',
+      stage: 'finishing',
+      detail: 'ENG-5 merged. Still to do: the old rows are backfilled',
+      pr: { repo: 'example/app', number: 43, url: 'https://github.com/example/app/pull/43' },
+      doneWhen: [
+        { text: 'The pull request is merged', met: 'Merged: https://github.com/example/app/pull/43' },
+        { text: 'The old rows are backfilled and none is missing', met: '' },
+      ],
+    });
+    await show('ENG-5', 'finishing', 'The old rows are backfilled and none is missing');
+    expect(errors).toEqual([]);
+  });
+}
+
 // A failed run whose agent still holds its approved plan in a chat (review: its work handed over, its PR open), as its
 // pipeline reports it.
 async function failedWithPlan(page: Page, resumable: 'approved' | 'review' = 'approved') {

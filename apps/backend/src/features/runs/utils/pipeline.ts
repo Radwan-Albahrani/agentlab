@@ -8,6 +8,7 @@
 //   fixing (the findings back to the work chat, at most `rounds` times) -> merge_ok (the owner's OK, or a clean
 //   low-risk PR when the board allows) -> merging (always as the owner: this agent's own GitHub sign-in, never a
 //   companion's GitHub App; when it can't: "merge it on GitHub", and the run follows the merge) -> merged.
+// Work that changes no code goes working -> done, handed over as a result in words: nothing to review or merge.
 //
 // This file holds what a run is (its facts), what it says (prompts, messages, hold texts) and its plain rules. What it
 // does is beside it: the reconciler (reconcile.ts, one `docket-tick` job at a time per run) reads T3, the hand-over
@@ -90,7 +91,14 @@ export function freshFacts(): Facts {
     parts: [],
     subIssues: [],
     handed: '',
+    merged: false,
+    finished: false,
     moved: [],
+    noPr: false,
+    result: '',
+    start: '',
+    criteriaAsked: false,
+    doneWhen: [],
     risk: 'normal',
     reasons: [],
     touches: [],
@@ -242,6 +250,60 @@ const SHORT_STEPS =
   `the reasons. At most ${PLAN_COUNT.steps} steps of ${RUN_TEXT.step} characters and ${PLAN_COUNT.reasons} reasons ` +
   `of ${RUN_TEXT.reason}.\n`;
 
+const DONE_WHEN_ASK =
+  `"done_when" says when the issue is done: 1 to ${PLAN_COUNT.doneWhen} short sentences someone can check (up to ` +
+  `${RUN_TEXT.criterion} characters each), such as "The ticket exists and is assigned to Sam", taken from the ` +
+  "issue and the owner's comments (what the owner wrote there wins). Mark one that merging the pull request meets " +
+  'by itself with "by_merge": true. With parts, it is for part 1.\n';
+
+// The criteria numbered as the plan has them.
+function criteriaLines(facts: Facts, only?: (c: Facts['doneWhen'][number]) => boolean): string {
+  return facts.doneWhen
+    .flatMap((c, i) => (!only || only(c) ? [`${i + 1}. ${c.text}${c.byMerge ? ' (met by the merge)' : ''}`] : []))
+    .join('\n');
+}
+
+// The run's pull request merged: the criteria a merge meets by itself are met.
+export function metByMerge(facts: Facts): void {
+  const link = facts.pr ? facts.pr.url || `${facts.pr.repo}#${facts.pr.number}` : '';
+  facts.merged = true;
+  facts.doneWhen = facts.doneWhen.map((c) =>
+    c.byMerge && !c.met ? { ...c, met: `The pull request is merged: ${link}` } : c,
+  );
+}
+
+// What "done when" still asks after a merge. A split plan's are left to its later parts' sub-issues.
+export function openCriteria(facts: Pick<Facts, 'doneWhen' | 'parts'>): { n: number; text: string }[] {
+  if (facts.parts.length > 1) return [];
+  return facts.doneWhen.flatMap((c, i) => (c.met || c.byMerge ? [] : [{ n: i + 1, text: c.text }]));
+}
+
+export function mergedDetail(facts: Pick<Facts, 'doneWhen' | 'parts'>, words: string): string {
+  const left = openCriteria(facts).map((c) => c.text);
+  return left.length ? clipWords(`${words}. Still to do: ${left.join('; ')}`, RUN_TEXT.detail) : words;
+}
+
+// The message into the work chat once its pull request is merged and criteria remain.
+function finishPrompt(d: PipelineDeps, runId: string, facts: Facts): string {
+  const link = facts.pr ? facts.pr.url || `${facts.pr.repo}#${facts.pr.number}` : 'your pull request';
+  const file = `${folder(d, runId)}/card.json`;
+  const left = openCriteria(facts);
+  return (
+    `The pull request is merged (${link}), but the issue is not done yet. Still to meet:\n` +
+    `${left.map((c) => `${c.n}. ${c.text}`).join('\n')}\n\n` +
+    'Do what each needs now. Ask the owner for anything you may not do yourself (running a command on production, ' +
+    'changing what only they may, or a further code change): write {"question": "..."} saying exactly what you need. ' +
+    `When all are met, write ${file} as {"done_when": [{"n": ${left[0]?.n ?? 1}, "met": "<the proof, with a link where ` +
+    'there is one>"}]} and end your turn.'
+  );
+}
+
+// What a finished run says of itself on its issue: the result, then each criterion with its proof.
+export function doneComment(facts: Pick<Facts, 'result' | 'doneWhen'>): string {
+  const criteria = facts.doneWhen.map((c) => `- **${c.text}**${c.met ? `\n  ${c.met.replaceAll('\n', '\n  ')}` : ''}`);
+  return [facts.result, criteria.length ? `Done when:\n\n${criteria.join('\n')}` : ''].filter(Boolean).join('\n\n');
+}
+
 // The tier a run's plan is written on.
 export function planTier(d: PipelineDeps): Tier {
   const set = d.modelSettings().uses.docket;
@@ -343,12 +405,16 @@ export function planPrompt(
     `Project: ${d.ctx.env.workspace}/${facts.project}. The issue on the hub: ${issue.url}\n\n` +
     'Step 1, the plan, now: read the issue and the code it touches, then write ONLY this JSON to ' +
     `${folder(d, runId)}/card.json (create the folder) and end your turn:\n` +
-    '{"plan": ["step", ...], "risk": "low|normal|high", "reasons": ["why"], "touches": ["paths or areas"]}\n' +
+    '{"plan": ["step", ...], "risk": "low|normal|high", "reasons": ["why"], "touches": ["paths or areas"], ' +
+    '"done_when": [{"text": "..."}]}\n' +
     SHORT_STEPS +
+    DONE_WHEN_ASK +
     SIZE_ASK +
-    'One run makes one pull request. When the work needs more than one, split it: add "parts": [{"title": "...", ' +
-    '"steps": [1, 2]}, ...] naming the plan steps (1-based) of each pull request, in order; this run does part 1 and ' +
-    'the others become sub-issues once the owner OKs the plan.\n' +
+    'A run that changes code makes one pull request. When the work needs more than one, split it: add "parts": ' +
+    '[{"title": "...", "steps": [1, 2]}, ...] naming the plan steps (1-based) of each pull request, in order; this ' +
+    'run does part 1 and the others become sub-issues once the owner OKs the plan.\n' +
+    'Not every issue ends in a pull request: when the work changes no code (an investigation, an answer, an issue ' +
+    'filed elsewhere), add "no_pr": true.\n' +
     'If you cannot plan without an answer, write {"question": "..."} instead. Change no code in this step. ' +
     'Follow-up work you see goes on Docket as a new issue (create_issue, when you have it), never into this run.\n\n' +
     "Docket owns the issue's state: never move it or change its status yourself." +
@@ -374,7 +440,14 @@ function ownPlanPrompt(d: PipelineDeps, runId: string, task: string, facts: Fact
 
 // A plan as the run asks its owner about it: the risk, what it does (the numbered steps, then the parts), then why.
 export function planText(
-  { risk, reasons, plan, parts }: Pick<Facts, 'risk' | 'reasons' | 'plan' | 'parts'>,
+  {
+    risk,
+    reasons,
+    plan,
+    parts,
+    noPr,
+    doneWhen,
+  }: Pick<Facts, 'risk' | 'reasons' | 'plan' | 'parts' | 'noPr' | 'doneWhen'>,
   size = '',
 ): string {
   const indented = (s: string) => s.replaceAll('\n', '\n   ');
@@ -384,7 +457,9 @@ export function planText(
     ? `In ${parts.length} pull requests (the later ones become sub-issues on your OK):\n\n` +
       parts.map((p, i) => `- Part ${i + 1}, ${p.title}: steps ${p.steps.join(', ')}`).join('\n')
     : '';
-  const all = [`Risk: ${risk}`, size, steps, split, why && `Why:\n\n${why}`];
+  const ending = noPr ? 'Ends without a pull request.' : '';
+  const when = doneWhen.length ? `Done when:\n\n${doneWhen.map((c) => `- ${indented(c.text)}`).join('\n')}` : '';
+  const all = [`Risk: ${risk}`, size, ending, steps, split, when, why && `Why:\n\n${why}`];
   return clipWords(all.filter(Boolean).join('\n\n'), ASK_MAX);
 }
 
@@ -409,18 +484,38 @@ export function workPrompt(d: PipelineDeps, runId: string, dispatch: Dispatch, f
     : `Go: the plan is approved. This chat already runs in its own git worktree, on the branch ${branch}: ` +
       'do the work here and make no other worktree or branch by hand. Helpers you start through T3 (its delegate tool ' +
       'with a worktree) get checkouts of their own from T3, so independent pieces such as experiments can run at once. ';
-  return (
-    start +
-    `The plan steps this pull request covers:\n${stepsLine(facts)}\n\n` +
-    'Commit as you go, test what you changed, rebase on the base branch before you finish, push the branch and open a DRAFT ' +
-    `pull request ${own ? 'as the task says' : `whose body says "Docket issue ${key}" (never "Fixes")`}. ` +
-    `Only once every step is done${own ? '' : ' (or moved)'}, write ${folder(d, runId)}/card.json as ` +
-    `{"pr": "owner/repo#number", "pr_url": "https://...", ${own ? OWN_STEPS_SHAPE : STEPS_SHAPE}} ` +
-    `and end your turn. If you are stuck on something ${own ? 'you' : 'only the owner'} can${own ? 'not' : ''} answer, write {"question": "..."} instead. ` +
-    'Never merge.' +
-    helpersLine(d, facts) +
-    climbLine(d, runId, facts)
-  );
+  const card = `${folder(d, runId)}/card.json`;
+  // a run without a pull request yet may still find there is nothing to change
+  const mayEnd = !own && !facts.pr;
+  const body = `whose body says "Docket issue ${key}" (never "Fixes")`;
+  const shape = `{"pr": "owner/repo#number", "pr_url": "https://...", ${own ? OWN_STEPS_SHAPE : STEPS_SHAPE}}`;
+  const criteria = facts.doneWhen.length ? criteriaLines(facts) : '';
+  const proofs = criteria ? ', "done_when": [{"n": 1, "met": "<proof, with a link where there is one>"}]' : '';
+  const ending = `{"result": "<what was done or found, for the owner, with links>", ${STEPS_SHAPE}${proofs}}`;
+  const when = criteria
+    ? `The issue is done when:\n${criteria}\n\n` +
+      'A "result" gives how each one is met in "done_when". With a pull request, add "done_when" for those already ' +
+      'met (not the ones the merge meets).\n\n'
+    : '';
+  const stuck =
+    `If you are stuck on something ${own ? 'you' : 'only the owner'} can${own ? 'not' : ''} answer, ` +
+    'write {"question": "..."} instead. Never merge.';
+  const work =
+    mayEnd && facts.noPr
+      ? `The plan steps to do:\n${stepsLine(facts)}\n\n` +
+        'The plan ends without a pull request: do the steps and change no code (no commit, push or pull request). ' +
+        `Only once every step is done (or moved), write ${card} as ${ending} and end your turn. ` +
+        `If code must change after all, commit, test and push it, open a DRAFT pull request ${body} and hand it ` +
+        `over as ${shape} instead. ${stuck}`
+      : `The plan steps this pull request covers:\n${stepsLine(facts)}\n\n` +
+        'Commit as you go, test what you changed, rebase on the base branch before you finish, push the branch and open a DRAFT ' +
+        `pull request ${own ? 'as the task says' : body}. ` +
+        `Only once every step is done${own ? '' : ' (or moved)'}, write ${card} as ${shape} and end your turn. ` +
+        (mayEnd
+          ? `If it turns out nothing needs to change (already fixed, not a bug), write ${ending} with no "pr" instead. `
+          : '') +
+        stuck;
+  return start + when + work + helpersLine(d, facts) + climbLine(d, runId, facts);
 }
 
 export function reviewPrompt(
@@ -517,7 +612,8 @@ export function messageOf(d: PipelineDeps, runId: string, run: Loaded, e: Owes):
       return workPrompt(d, runId, run.dispatch, run.facts);
     case 'planChange':
       return (
-        `${own ? 'The plan is to change' : 'The owner wants the plan changed'}: ${e.text}. Write the new plan the same way.` +
+        `${own ? 'The plan is to change' : 'The owner wants the plan changed'}: ${e.text}. Write the new plan the same way` +
+        `${run.facts.criteriaAsked ? ', with "done_when" as the issue now needs it' : ''}.` +
         `\n\n${objectionsBlock(run.facts)}`
       );
     case 'stronger':
@@ -542,12 +638,20 @@ export function messageOf(d: PipelineDeps, runId: string, run: Loaded, e: Owes):
     }
     case 'findings':
       return fixPrompt(d, runId, run.facts, ctx.rounds, ctx.settings.rounds, ctx.verdict);
+    case 'finish':
+      return finishPrompt(d, runId, run.facts);
     case 'sendBack':
+      if (stage === 'finishing') {
+        return (
+          `${taker} did not take the hand-over: it leaves out\n${e.missing.map((m) => `- ${m}`).join('\n')}\n` +
+          `Finish those, or write {"question": "..."} for what you need, then write ${file} again and end your turn.`
+        );
+      }
       if (stage === 'planning') {
         return (
           `${taker} did not take the plan:\n${e.missing.map((m) => `- ${m}`).join('\n')}\n` +
-          `Shorten those (split a step in two, or move background into the reasons), keep everything else, write ${file} ` +
-          'again and end your turn.'
+          'Fix those (split a long step in two, or move background into the reasons), keep everything else, write ' +
+          `${file} again and end your turn.`
         );
       }
       return (
@@ -589,7 +693,9 @@ function strongerMessage(d: PipelineDeps, runId: string, run: Loaded, again: boo
       ? `Carry on with the plan and write it to ${file} as asked before. ${objectionsBlock(run.facts)}`
       : stage === 'working'
         ? `Carry on with the work and hand it over in ${file} as asked before. The plan steps it covers:\n${stepsLine(run.facts)}`
-        : `Carry on with the findings above and hand over in ${file} as asked before.`;
+        : stage === 'finishing'
+          ? `Carry on with what is still to meet and hand it over in ${file} as asked before.`
+          : `Carry on with the findings above and hand over in ${file} as asked before.`;
   const stuck = again ? ' If you cannot do it on this model, write {"question": "..."} saying what you need.' : '';
   return `${todo.trim()}${stuck}`;
 }
@@ -637,9 +743,10 @@ export function approvedIn(facts: Facts): boolean {
   return facts.approved || facts.ended === LEGACY_REFUSED;
 }
 
-// Where a resumed run goes: back to the plan (not OK'd), back to work (OK'd, the work not handed over whole), or to
-// review again (handed over whole, its PR still open).
-export function resumeTo(back: Earlier): 'plan' | 'work' | 'review' {
+// Where a resumed run goes: back to the plan (not OK'd), back to work (OK'd, the work not handed over whole), to
+// review again (handed over whole, its PR still open), or on with what is left after its merge.
+export function resumeTo(back: Earlier): 'plan' | 'work' | 'review' | 'finish' {
+  if (back.facts.merged && openCriteria(back.facts).length) return 'finish';
   if (!back.approved) return 'plan';
   return back.facts.handed === 'complete' && back.facts.pr ? 'review' : 'work';
 }

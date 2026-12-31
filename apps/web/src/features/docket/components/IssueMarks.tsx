@@ -205,7 +205,7 @@ function pie(fill: number, r: number): string {
 
 /** A status as Linear draws it, in its own colour: backlog a dashed circle, unstarted an empty one, started a circle
  * with a pie of `fill`, completed filled with a check, canceled filled with a cross. */
-function StatusIcon({
+export function StatusIcon({
   shape,
   fill = 0,
   color,

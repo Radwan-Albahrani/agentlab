@@ -7,6 +7,7 @@ import {
   BoardKind,
   BoardRole,
   BOARD_KEY,
+  Criterion,
   EstimateScale,
   HaltShown,
   HEX_COLOR,
@@ -242,6 +243,9 @@ export const IssueCard = z.object({
   ask: AskView.nullable(),
   pr: z.object({ repo: z.string(), number: z.number().int(), url: z.string() }).nullable(),
   note: z.string(), // where its run stands, in a line
+  noPr: z.boolean(), // its run's plan ends without a pull request
+  doneWhen: z.array(Criterion), // what says it is done, as its run's plan has it, with the proofs so far
+  result: z.string(), // what a run done without a pull request did or found, in Markdown ('' : none)
   wait: RunWait.nullable(), // why its queued run has not started (null: not queued, or nothing names why)
   picked: z.string(), // why its run's agent picked the repository it works in ('' : the board or project named it)
   ran: z.number().nullable(), // when its run last moved, ms (null: no run)
@@ -310,12 +314,12 @@ export const WorkingMention = z.object({
 });
 export type WorkingMention = z.infer<typeof WorkingMention>;
 
-// A run of the viewer's own agents that ended: merged, stopped or failed.
+// A run of the viewer's own agents that ended: merged, done, stopped or failed.
 export const EndedRun = z.object({
   identifier: z.string(),
   title: z.string(),
   agent: z.string(),
-  stage: z.enum(['merged', 'stopped', 'failed']),
+  stage: z.enum(['merged', 'done', 'stopped', 'failed']),
   at: z.number(),
 });
 export type EndedRun = z.infer<typeof EndedRun>;

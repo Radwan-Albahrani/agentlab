@@ -266,7 +266,7 @@ export class RunsRepository extends Context.Service<
           db
             .select({ runId: runs.runId })
             .from(runs)
-            .where(notInArray(runs.stage, ['stopped', 'merged']))
+            .where(notInArray(runs.stage, ['stopped', 'merged', 'done']))
             .all()
             .map((r) => r.runId),
         ),

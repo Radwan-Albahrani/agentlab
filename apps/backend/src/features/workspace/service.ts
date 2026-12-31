@@ -90,7 +90,7 @@ export class WorkspaceService extends Context.Service<
       return aboutText(top, text);
     };
     const about = (folder: string) => Effect.sync(() => aboutNow(folder));
-    const checkout = async (dir: string, since: string) => {
+    const checkout = async (dir: string, since: string, offBase = false) => {
       const at = async (...args: string[]) => {
         const r = await sh.exec(['git', '--no-optional-locks', '-C', dir, ...args], { timeoutMs: 30_000 });
         return r.code === 0 ? r.stdout : undefined;
@@ -106,7 +106,11 @@ export class WorkspaceService extends Context.Service<
       const files = paths.slice(0, 500).filter((p) => lstatSync(join(dir, p), { throwIfNoEntry: false })?.isFile());
       const hashes = files.length ? ((await at('hash-object', '--', ...files)) ?? '').split('\n') : [];
       const hashOf = new Map(files.map((p, i) => [p, hashes[i] ?? '']));
-      const count = since && since !== head ? await at('rev-list', '--count', `${since}..HEAD`) : undefined;
+      // with no remote's default branch to leave out, every commit past `since` counts
+      const own = offBase
+        ? await at('rev-list', '--count', 'HEAD', '^origin/HEAD', ...(since ? [`^${since}`] : []))
+        : undefined;
+      const count = own ?? (since && since !== head ? await at('rev-list', '--count', `${since}..HEAD`) : undefined);
       return { head, ahead: Number(count ?? 0) > 0, dirty: paths.map((p) => `${p} ${hashOf.get(p) ?? ''}`) };
     };
     const plain: Workspace = {

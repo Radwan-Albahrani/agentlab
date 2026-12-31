@@ -54,6 +54,8 @@ describe('the work (the completion guard)', () => {
       outcome: 'complete',
       pr: { repo: 'acme/app', number: 12, url: pr.pr_url },
       moved: [{ step: 3, issue: 'AGE-9', why: 'needs a design' }],
+      result: '',
+      met: [],
     });
   });
 
@@ -97,6 +99,97 @@ describe('the work (the completion guard)', () => {
       outcome: 'partial',
       missing: ['"fixed": true once the findings are fixed'],
     });
+  });
+});
+
+describe('a plan that ends without a pull request, and what says the issue is done', () => {
+  const when = [{ text: 'The ticket exists and is assigned to Sam' }, { text: 'The fix is merged', by_merge: true }];
+
+  test('reads "no_pr" (default false); parts win over it', () => {
+    expect(readPlan({ plan: PLAN })).toMatchObject({ plan: { no_pr: false, done_when: [] } });
+    expect(readPlan({ plan: PLAN, no_pr: true })).toMatchObject({ plan: { no_pr: true } });
+    const parts = [
+      { title: 'A', steps: [1] },
+      { title: 'B', steps: [2, 3] },
+    ];
+    expect(readPlan({ plan: PLAN, no_pr: true, parts })).toMatchObject({ plan: { no_pr: false }, parts });
+  });
+
+  test('reads the criteria, as sentences or marked; with no pull request the merge meets none', () => {
+    expect(readPlan({ plan: PLAN, done_when: ['The import ran', ...when, '', 7] }, true)).toMatchObject({
+      outcome: 'complete',
+      plan: {
+        done_when: [
+          { text: 'The import ran', by_merge: false },
+          { text: 'The ticket exists and is assigned to Sam', by_merge: false },
+          { text: 'The fix is merged', by_merge: true },
+        ],
+      },
+    });
+    expect(readPlan({ plan: PLAN, no_pr: true, done_when: when }, true)).toMatchObject({
+      plan: { done_when: [{ by_merge: false }, { by_merge: false }] },
+    });
+  });
+
+  test('a plan asked for criteria is sent back without them, with too many or with a long one', () => {
+    expect(readPlan({ plan: PLAN }, true)).toEqual({
+      outcome: 'partial',
+      missing: ['"done_when": 1 to 5 short, checkable sentences saying when the issue is done'],
+    });
+    expect(readPlan({ plan: PLAN, done_when: Array.from({ length: 6 }, () => 'x') }, true)).toMatchObject({
+      outcome: 'partial',
+      missing: ['there are 6 "done_when" sentences: at most 5'],
+    });
+    expect(readPlan({ plan: PLAN, done_when: ['x'.repeat(301)] }, true)).toMatchObject({
+      missing: ['"done_when" 1 is 301 characters: at most 300'],
+    });
+    expect(readPlan({ plan: PLAN })).toMatchObject({ outcome: 'complete' }); // not asked: not needed
+  });
+
+  const criteria = [{ text: 'Filed' }, { text: 'Assigned to Sam' }];
+  const met = [
+    { n: 1, met: 'ACME-12' },
+    { n: 2, met: 'see ACME-12' },
+  ];
+  const read = (got: Record<string, unknown>, mayEnd = true) =>
+    readWork(got, PLAN, [1, 2, 3], 'work', { mayEnd, criteria });
+
+  test('a result with every step and every proof is taken in place of the pull request', () => {
+    expect(read({ result: ' Filed ACME-12. ', steps: DONE, done_when: met })).toEqual({
+      outcome: 'complete',
+      pr: null,
+      result: 'Filed ACME-12.',
+      moved: [],
+      met,
+    });
+  });
+
+  test('a criterion with no proof, or an empty one, sends the result back naming it', () => {
+    const got = read({ result: 'Filed', steps: DONE, done_when: [met[0], { n: 2, met: '  ' }] });
+    expect(got).toEqual({
+      outcome: 'partial',
+      missing: ['how "done_when" 2 is met ({"n": 2, "met": "..."}): Assigned to Sam'],
+    });
+  });
+
+  test('neither a pull request nor a result names both ways; a long result is sent back, never cut', () => {
+    const none = read({ steps: DONE });
+    expect(none.outcome === 'partial' && none.missing[0]).toContain('or "result"');
+    const long = read({ result: 'x'.repeat(8001), steps: DONE, done_when: met });
+    expect(long).toMatchObject({ missing: ['a "result" of at most 8000 characters (yours is 8001)'] });
+  });
+
+  test('where a result is not taken (a followed run, a fix) only a pull request is', () => {
+    const got = read({ result: 'Nothing to do', steps: DONE }, false);
+    expect(got.outcome === 'partial' && got.missing[0]).toBe('the pull request ("pr": "owner/repo#number", "pr_url")');
+    expect(readWork({ result: 'x', fixed: true }, PLAN, [1], 'fix', { mayEnd: true })).toMatchObject({
+      outcome: 'partial',
+    });
+  });
+
+  test('a pull request wins over a result, and may prove some criteria already', () => {
+    const got = read({ pr: 'acme/api#7', pr_url: '', result: 'done', steps: DONE, done_when: [met[1]] });
+    expect(got).toMatchObject({ outcome: 'complete', result: '', met: [met[1]], pr: { repo: 'acme/api', number: 7 } });
   });
 });
 
