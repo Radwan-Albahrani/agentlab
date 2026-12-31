@@ -1,6 +1,6 @@
 // A companion's @mention run in the agent: its chat, in the companion's role, and its reply back over the link.
 import type { Tier } from '@agentlab/core/models';
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import * as companions from '#backend/src/features/companions/utils/records.ts';
@@ -299,6 +299,12 @@ describe('mention runs', () => {
   test('the companion is asked in its role, granted its chat, and its reply goes back as its comment', async () => {
     const w = new World();
     const p = maya(w.ctx, 'maya-bot');
+    const grouped: [string, string][] = [];
+    spyOn(w.ctx.t3, 'client').mockReturnValue({
+      ...w.ctx.t3.client(),
+      groupAmong: () => Effect.succeed(undefined),
+      group: (thread, group) => Effect.sync(() => void grouped.push([thread, group.name])),
+    });
     const run = w.run(mention('m1'));
     await until(
       () => w.started.length,
@@ -336,6 +342,7 @@ describe('mention runs', () => {
     });
     expect(w.reports.at(-1)).toEqual({ id: 'm1', state: 'answered', extra: { thread: 't1' } });
     expect(w.settled).toEqual(['t1']); // an answered mention's chat leaves the owner's active list
+    expect(grouped).toEqual([['t1', 'Docket']]);
   });
 
   test('two companions’ chats work at once; a third mention waits for a slot', async () => {

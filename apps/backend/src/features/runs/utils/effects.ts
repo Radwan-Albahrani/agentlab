@@ -15,7 +15,7 @@ import { RunsFolderService } from '@/features/runs/folder.service.ts';
 import { RunsRepository, type EffectRow } from '@/features/runs/repository.ts';
 import { seen } from '@/core/utils/chat-runs.ts';
 import { briefs } from '@/features/briefs/index.ts';
-import { ChatsRepository, joinReviews, type ChatRuns } from '@/features/chats/index.ts';
+import { ChatsRepository, DOCKET_GROUP, joinGroup, joinReviews, type ChatRuns } from '@/features/chats/index.ts';
 import type { Lane, Owed, Sent } from './owed.ts';
 import {
   boardless,
@@ -463,6 +463,9 @@ function startPlan(
       f.criteriaAsked = run.dispatch.followed === undefined; // and asks for "done_when"
       f.tier = d.modelSettings().enabled ? planTier(d) : ''; // a new chat, on the planning tier
     }).pipe(Effect.ignore);
+    // a followed run's chats are grouped by what follows it
+    if (run.dispatch.followed === undefined)
+      yield* joinGroup(t3, thread, yield* (yield* ChatsRepository).docket(), DOCKET_GROUP);
     return DONE;
   });
 }

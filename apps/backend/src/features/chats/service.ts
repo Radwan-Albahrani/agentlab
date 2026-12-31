@@ -1,8 +1,10 @@
 // Whose a T3 chat is: the companion that started it over the bridge (only it sends to, stops or ends it) and the
 // companion record it speaks for (its Docket tools and role). A chat with no row is one of the agent's own.
+import type { T3Client } from '@agentlab/t3';
 import { Context, Effect, Layer } from 'effect';
 import { withLogger } from 'evlog/effect';
 import { ChatsRepository } from './repository.ts';
+import { COMPANION_TASKS_GROUP, DOCKET_GROUP, joinGroup } from './utils/chat-groups.ts';
 
 export const GRANT_WAIT_MS = 20_000; // below Claude Code's MCP start timeout
 export const START_KEPT_MS = 86_400_000; // a retried bridge start gets its chat back for a day
@@ -44,6 +46,9 @@ export class ChatsService extends Context.Service<
     readonly startedOverBridge: (start: BridgeStart) => Effect.Effect<void>;
     // the newest review chats' threads
     readonly reviews: () => Effect.Effect<string[]>;
+    // a chat just opened, put in the group of its kind in the owner's list
+    readonly joinCompanionTasks: (t3: T3Client, threadId: string) => Effect.Effect<void>;
+    readonly joinDocket: (t3: T3Client, threadId: string) => Effect.Effect<void>;
     // for good: a reply in its Docket thread goes on in the same chat
     readonly startedForMention: (start: MentionStart) => Effect.Effect<void>;
     readonly archived: (threadId: string, atMs: number) => Effect.Effect<void>;
@@ -125,6 +130,10 @@ export class ChatsService extends Context.Service<
             withLogger('chats.bridge_start', { fields: { chat: { thread: s.threadId }, companion: s.companionId } }),
           ),
       reviews: () => repo.reviews(),
+      joinCompanionTasks: (t3, threadId) =>
+        Effect.flatMap(repo.companionTasks(), (beside) => joinGroup(t3, threadId, beside, COMPANION_TASKS_GROUP)),
+      joinDocket: (t3, threadId) =>
+        Effect.flatMap(repo.docket(), (beside) => joinGroup(t3, threadId, beside, DOCKET_GROUP)),
       startedForMention: (s) =>
         repo
           .put({

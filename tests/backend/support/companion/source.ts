@@ -99,6 +99,9 @@ const REVIEWS_OTHER = [
   'utils/command.ts',
 ].map((f) => `${SRC}/features/reviews/${f}`);
 
+// The mentions feature's runs of an @mention, in the agent's Accounts.
+const MENTIONS_OTHER = [`${SRC}/features/mentions/service.ts`];
+
 // The host's features (alerts, stacks, storage, deploys, jobs): their files serve the host and the hub; the companion
 // has only the `jobs` chat commands (the companions feature's utils/job-commands.ts).
 const HOST_FEATURES = ['alerts', 'deploys', 'jobs', 'stacks', 'storage'];
@@ -132,6 +135,7 @@ export function companionFiles(): string[] {
         ...CHATS_OTHER,
         ...WATCHES_OTHER,
         ...REVIEWS_OTHER,
+        ...MENTIONS_OTHER,
         ...HOST_OTHER,
         ...HUB_CLIENTS,
       ],
