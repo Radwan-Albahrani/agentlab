@@ -359,6 +359,8 @@ test('the group of the newest of some chats: none when they are in none', () => 
   const among = (...threads: string[]) => readSync(path, (t3) => groupAmong(t3, threads));
   expect(among('old', 'new', 'loose')).toEqual({ id: 'g2', name: 'Watches' });
   expect([among('loose'), among()]).toEqual([undefined, undefined]);
+  expect(readSync(path, (t3) => groupAmong(t3, ['old', 'new'], 'g1'))).toEqual({ id: 'g1', name: 'Before' });
+  expect(readSync(path, (t3) => groupAmong(t3, ['new', 'loose'], 'g1'))).toBeUndefined();
 });
 
 test("routing reads the projects and each newest chat's repositories", () => {

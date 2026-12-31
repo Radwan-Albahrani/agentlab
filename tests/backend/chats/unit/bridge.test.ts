@@ -8,7 +8,7 @@ import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { add } from '@agentlab/platform/queue';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
 import type { BridgeDeps } from '#backend/src/features/chats/utils/bridge.ts';
-import { release, REVIEWS_GROUP, useCompanions } from '#backend/src/features/chats/index.ts';
+import { COMPANION_TASKS_GROUP, release, REVIEWS_GROUP, useCompanions } from '#backend/src/features/chats/index.ts';
 import { loginChangedAt } from '#backend/src/features/sign-ins/index.ts';
 import * as companions from '#backend/src/features/companions/utils/records.ts';
 import { eq } from 'drizzle-orm';
@@ -442,7 +442,7 @@ describe('the bridge', () => {
     return { ...bridge, ctx, start, grouped, purposes };
   };
 
-  test('a review’s chat joins the reviews’ group once, as it opens; other chats are left alone', async () => {
+  test('a review’s chat joins the reviews’ group once, as it opens; a task’s joins the tasks’ group', async () => {
     const { start, grouped, purposes, post } = await reviewing();
     expect((await start('r1')).body).toEqual({ threadId: 't1' });
     expect(await until(grouped, (calls) => calls.length > 0)).toMatchObject([
@@ -453,8 +453,9 @@ describe('the bridge', () => {
     await post('/api/t3/settle', { thread: 't1' });
     await post('/api/t3/unsettle', { thread: 't1' });
     expect((await start('r2', null)).body).toEqual({ threadId: 't2' });
-    await Bun.sleep(100);
-    expect(grouped()).toHaveLength(1);
+    expect((await until(grouped, (calls) => calls.length > 1)).slice(1)).toMatchObject([
+      { threadId: 't2', group: { id: COMPANION_TASKS_GROUP.id, name: 'Companion tasks' } },
+    ]);
     expect(purposes()).toEqual([
       ['t1', 'review'],
       ['t2', 'bridge'],
@@ -471,6 +472,27 @@ describe('the bridge', () => {
     await start('r1');
     expect(await until(grouped, (calls) => calls.length > 0)).toMatchObject([
       { threadId: 't1', group: { id: 'g1', name: 'PRs' } },
+    ]);
+  });
+
+  test('a new task keeps to the tasks’ group as it is named now, not to one an earlier task was moved to', async () => {
+    const { ctx, start, grouped, own } = await reviewing();
+    mkdirSync(dirname(ctx.paths.t3Db), { recursive: true });
+    const chat = (id: string, updated: string, group: { id: string; name: string }) => ({
+      id,
+      updated,
+      deleted: null,
+      createdBy: 'agent',
+      group,
+    });
+    writeThreads(ctx.paths.t3Db, [
+      chat('kept', '2026-01-01', { id: COMPANION_TASKS_GROUP.id, name: 'Errands' }),
+      chat('moved', '2026-01-02', { id: 'g1', name: 'Website' }),
+    ]);
+    own('kept', 'moved');
+    await start('r1', null);
+    expect(await until(grouped, (calls) => calls.length > 0)).toMatchObject([
+      { threadId: 't1', group: { id: COMPANION_TASKS_GROUP.id, name: 'Errands' } },
     ]);
   });
 

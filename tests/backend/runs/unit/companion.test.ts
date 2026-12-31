@@ -77,8 +77,11 @@ describe('with a companion', () => {
     expect(w.t3.chats[1]?.title.startsWith('Review ')).toBe(true);
     expect(w.facts()?.reviewBy).toBe('agent');
     expect(w.link.got.some((r) => r.detail.includes('GitHub App is not set up'))).toBe(true);
-    // its own review chat joins the reviews' group, the work chat does not
-    expect(w.t3.grouped).toEqual([{ thread: 't2', beside: ['t2'], group: 'Reviews' }]);
+    // the work chat is in Docket's group, its own review chat in the reviews'
+    expect(w.t3.grouped).toEqual([
+      { thread: 't1', beside: [], group: 'Docket' },
+      { thread: 't2', beside: ['t2'], group: 'Reviews' },
+    ]);
     w.hand('t2', 'review.json', { verdict: 'approve' });
     await w.look();
     expect(w.stage()).toBe('merge_ok');
@@ -92,7 +95,7 @@ describe('with a companion', () => {
     w.hand('t1', 'card.json', { pr: 'acme/app#12', fixed: true });
     await w.look();
     expect(w.t3.sent('t2').at(-1)).toContain('Review the pull request again');
-    expect(w.t3.grouped).toHaveLength(1);
+    expect(w.t3.grouped.map((g) => g.thread)).toEqual(['t1', 't2']);
   });
 
   test('a T3 that refuses groups still opens the review chat', async () => {

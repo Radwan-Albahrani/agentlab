@@ -148,6 +148,7 @@ export class MentionsService extends Context.Service<
                 ? owners.startedForMention({ threadId: got.thread, mentionId: m.mentionId, personaId: who.id, atMs })
                 : Effect.void,
             ),
+            Effect.tap((got) => ('thread' in got ? owners.joinDocket(ctx.t3.client(), got.thread) : Effect.void)),
           );
           const started = yield* owners.granting(open);
           if ('error' in started) {

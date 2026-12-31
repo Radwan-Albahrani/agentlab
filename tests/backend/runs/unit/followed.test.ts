@@ -105,6 +105,7 @@ describe('starting a followed run', () => {
     expect(w.t3.chats).toHaveLength(1);
     expect(w.t3.chats[0]?.title).toStartWith('ME-1 ');
     expect(w.t3.chats[0]?.message).toContain(RUN.task);
+    expect(w.t3.grouped).toEqual([]); // what follows it groups its chat
     expect(look(w)).toMatchObject({ stage: 'planning', card: CARD.url });
     expect(w.link.got.every((r) => r.runId === 'run1')).toBe(true);
     expect(w.facts()?.branch).toMatch(/^fix\/the-login-loop-[0-9a-z]+$/);

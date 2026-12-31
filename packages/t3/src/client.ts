@@ -201,7 +201,8 @@ export interface T3Client extends T3Reads {
   record(thread: string): Effect.Effect<Effect.Success<ReturnType<typeof chatRecord>>, T3Unreachable>;
   // where each chat stands in the owner's list (settled, pinned, snoozed, archived or deleted, newest run)
   chatStates(threads: readonly string[]): Effect.Effect<Record<string, ChatState>, T3Unreachable>;
-  groupAmong(threads: readonly string[]): Effect.Effect<ChatGroup | undefined, T3Unreachable>; // the newest one's group
+  // the newest one's group; with `id` that group alone, under its name now
+  groupAmong(threads: readonly string[], id?: string): Effect.Effect<ChatGroup | undefined, T3Unreachable>;
   // a new chat into the group the chats like it are in, whatever its owner named it; `otherwise` when none is in one
   joinGroup(
     thread: string,
@@ -759,11 +760,11 @@ export function client(c: Config): T3Client {
         ifDb('its chat states', (db) => chatStates(db, threads), {}),
         'onError',
       ),
-    groupAmong: (threads) =>
+    groupAmong: (threads, id) =>
       op(
         'group-among',
         { keys: threads.length },
-        ifDb('its chats’ group', (db) => groupAmong(db, threads), undefined),
+        ifDb('its chats’ group', (db) => groupAmong(db, threads, id), undefined),
         'onError',
       ),
     joinGroup(thread, beside, otherwise) {
