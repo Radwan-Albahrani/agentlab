@@ -306,6 +306,11 @@ export class FakeT3 {
         this.settledChats.push(thread);
       }),
     restarted: Effect.sync(() => this.started),
+    groupAmong: () => Effect.succeed(undefined),
+    group: (thread: string, group: { name: string }) =>
+      Effect.sync(() => {
+        this.grouped.push({ thread, beside: [], group: group.name });
+      }),
     joinGroup: (thread: string, beside: readonly string[], otherwise: { name: string }) =>
       Effect.suspend((): Effect.Effect<void, T3Refused> => {
         if (this.groupRefused) return Effect.fail(T3Refused.of(`group a chat: ${this.groupRefused}`));

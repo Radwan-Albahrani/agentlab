@@ -25,7 +25,7 @@ export const ChatsLayer = Layer.mergeAll(
 
 export { CHAT_PURPOSES, chats, type Chat, type ChatPurpose } from './schema.ts';
 export { ChatsRepository };
-export { COMPANION_TASKS_GROUP, joinReviews, REVIEWS_GROUP } from './utils/chat-groups.ts';
+export { COMPANION_TASKS_GROUP, DOCKET_GROUP, joinGroup, joinReviews, REVIEWS_GROUP } from './utils/chat-groups.ts';
 export { ChatsService, GRANT_WAIT_MS, START_KEPT_MS, type BridgeStart, type MentionStart } from './service.ts';
 export {
   ChatsActivityService,

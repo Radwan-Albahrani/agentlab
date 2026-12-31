@@ -1,5 +1,5 @@
 // runs.db's chats rows: reads and writes only.
-import { and, desc, eq, isNotNull, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, sql, type SQL } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
 import { Database } from '@/core/database.ts';
 import { chats, type Chat } from './schema.ts';
@@ -23,6 +23,7 @@ export class ChatsRepository extends Context.Service<
     // the newest review chats' threads, a run's own and a companion's
     readonly reviews: () => Effect.Effect<string[]>;
     readonly companionTasks: () => Effect.Effect<string[]>; // the chats companions opened, reviews apart, newest first
+    readonly docket: () => Effect.Effect<string[]>; // the chats Docket's runs and mentions opened, reviews apart, newest first
     // the Docket issue of the run the chat is bound to (its dispatch's identifier, and its title while the dispatch holds
     // it), or undefined for a chat no run holds
     readonly issueOf: (threadId: string) => Effect.Effect<{ identifier: string; title: string } | undefined>;
@@ -64,6 +65,7 @@ export class ChatsRepository extends Context.Service<
         Effect.sync(() => db.update(chats).set({ archivedMs: atMs }).where(eq(chats.threadId, threadId)).run()),
       reviews: () => newest(eq(chats.purpose, 'review')),
       companionTasks: () => newest(and(eq(chats.purpose, 'bridge'), isNotNull(chats.companionId))),
+      docket: () => newest(inArray(chats.purpose, ['work', 'plan', 'mention'])),
       // the runs table is the runs feature's: read here by name, as the chats' bindings read its stage
       issueOf: (threadId) =>
         Effect.sync(() => {

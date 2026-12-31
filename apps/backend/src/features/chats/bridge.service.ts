@@ -11,7 +11,7 @@ import { Runner } from '@/core/runner.ts';
 import type { ChatsService } from './service.ts';
 import { bridgeError } from './utils/answer.ts';
 import { modelOf, type StartInput } from './utils/bridge.ts';
-import { joinCompanionTasks, joinReviews } from './utils/chat-groups.ts';
+import { joinReviews } from './utils/chat-groups.ts';
 import { companions } from './utils/companions.ts';
 
 type Chats = Context.Service.Shape<typeof ChatsService>;
@@ -59,9 +59,7 @@ export class ChatsBridgeService extends Context.Service<
           Effect.tap((threadId) =>
             input.purpose === 'review'
               ? Effect.flatMap(chats.reviews(), (beside) => joinReviews(ctx.t3.client(), threadId, beside))
-              : Effect.flatMap(chats.companionTasks(), (beside) =>
-                  joinCompanionTasks(ctx.t3.client(), threadId, beside),
-                ),
+              : chats.joinCompanionTasks(ctx.t3.client(), threadId),
           ),
         );
       return chats.granting(open);
