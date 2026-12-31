@@ -84,9 +84,8 @@ describe.skipIf(!SOCKET)('on a real queue', () => {
     await jobs.enqueue(tasks.turnJob, startData(t), { jobId: id, ...FAST });
     await until('the chat', () => state.tasks[keyOf(t)]?.thread === 'T_Q');
     expect(ids).toEqual([id, id]); // the same request: the agent gives a retried start the chat the first one opened
-    const job = await jobs.queue('turns').getJob(id);
-    await until('the job to end', () => Boolean(job) && ids.length === 2);
-    expect(await jobs.queue('turns').getJobState(id)).toBe('completed');
+    // the job is marked completed just after its handler started the chat
+    await until('the job to end', async () => (await jobs.queue('turns').getJobState(id)) === 'completed');
     expect(machine.running(got(state.tasks[keyOf(t)], 'task'))).toBe(true);
   });
 
@@ -191,16 +190,22 @@ describe.skipIf(!SOCKET)('on a real queue', () => {
     mkdirSync(join(outbox.outboxFolder(), t.outbox), { recursive: true });
     spyOn(t3, 'snapshot').mockImplementation(snapshot('completed', 'All done: the dead letters are gone.'));
     const post = bot.chat.postMessage.bind(bot.chat);
+    const sending = Promise.withResolvers<undefined>();
+    const slack = Promise.withResolvers<undefined>(); // Slack slow on the agent's message: it answers when the test says
     spyOn(bot.chat, 'postMessage').mockImplementation(async (kw) => {
-      if (String(kw['text']).includes('Purged')) await Bun.sleep(400); // Slack slow on the agent's message
+      if (String(kw['text']).includes('Purged')) {
+        sending.resolve(undefined);
+        await slack.promise;
+      }
       return post(kw);
     });
     const inThread = () => bot.messages.filter((m) => m['thread_ts'] === '310.1').map((m) => String(m['text']));
     await agentSends(t, [{ type: 'message', to: 'thread', text: 'Purged 42 dead letters' }]);
-    await Bun.sleep(100);
+    await sending.promise;
     await tasks.tick(t); // the turn ended in T3 while its message is still on its way
     expect(machine.running(t)).toBe(true);
     expect(inThread().some((s) => s.includes('Purged'))).toBe(false); // not out yet: the turn is held for it
+    slack.resolve(undefined);
     await until('the pass to finish the turn', async () => {
       await tasks.tick(t);
       return !machine.running(t);

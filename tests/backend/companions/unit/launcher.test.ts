@@ -102,9 +102,9 @@ test('a checkout still on the Python template is waited for, not run, until agen
   writeFileSync(join(root, 'app', 'requirements.txt'), 'slack_bolt\n');
   const l = new Recording(paths);
   const ran = l.main();
-  await new Promise((done) => setTimeout(done, 300));
+  const waits = 'waiting for agentctl to move it to the TypeScript template';
+  while (!logText().includes(waits)) await Bun.sleep(1);
   expect(l.started).toBe('');
-  expect(logText()).toContain('waiting for agentctl to move it to the TypeScript template');
   writeFileSync(join(root, 'app', 'package.json'), '{}');
   expect(await ran).toBe(0);
   expect(l.started).not.toBe('');

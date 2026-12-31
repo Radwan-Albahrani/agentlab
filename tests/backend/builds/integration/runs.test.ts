@@ -168,6 +168,8 @@ describe.skipIf(!socket)('build runs', () => {
     for (let i = 0; i < 500 && !ok(); i++) await Bun.sleep(10);
     expect(ok()).toBe(true);
   };
+  // the host took its ask: it follows that run now
+  const followed = ({ said }: ReturnType<typeof cli>): boolean => said.err.includes('runs beside this container');
   const running = (): [string, Box] | undefined => [...boxes].find(([, b]) => b.state.Status === 'running');
   const state = (name: string): { state?: string; note?: string; exit?: number } => {
     try {
@@ -190,7 +192,7 @@ describe.skipIf(!socket)('build runs', () => {
     const first = cli(['run', 'app', '--memory', '64g', '--', './build.sh', '-x']);
     await until(() => running() !== undefined);
     const second = cli(['run', 'app', '--', './build.sh', '-x']);
-    await Bun.sleep(100);
+    await until(() => followed(second));
     expect(boxes.size).toBe(1);
     const [, box] = running() ?? [];
     expect(box?.argv.slice(-2)).toEqual(['./build.sh', '-x']);
@@ -256,7 +258,7 @@ describe.skipIf(!socket)('build runs', () => {
     const first = cli(argv);
     await until(() => running() !== undefined);
     const again = cli(argv);
-    await Bun.sleep(100);
+    await until(() => followed(again));
     expect(boxes.size).toBe(1);
     expect(running()?.[1].argv.slice(-3)).toEqual(['/opt/gradle/bin/gradle', 'assembleRelease', '--no-daemon']);
     finish(0);

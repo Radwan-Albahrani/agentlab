@@ -49,7 +49,7 @@ test('a worker that fails to load is remembered as broken: the lookup after its 
   writeFileSync(file, 'throw new Error("boom");');
   const ask = lookupsOn(file, logged);
   ask.ask('c', CALLS); // the failure reaches this thread only once the wait is over
-  await Bun.sleep(100);
+  while (!logged.length) await Bun.sleep(1); // however long the worker takes to start and fail
   expect(logged).toHaveLength(1);
   const start = performance.now();
   expect(ask.ask('c', CALLS)).toEqual([]);

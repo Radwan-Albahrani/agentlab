@@ -494,7 +494,7 @@ describe('the manage worker', () => {
     expect(u.started[0]?.slice(-4)).toEqual(['storage', 'convert', 'sara', '--start']);
     writeFileSync(state, JSON.stringify({ state: 'copying', copied: 10, total: 100 }));
     u.finish(0, 'started\n');
-    await Bun.sleep(30);
+    while (!progress.some((p) => (p as { state?: string }).state === 'copying')) await Bun.sleep(1); // the job saw it
     writeFileSync(state, JSON.stringify({ state: 'done' }));
     expect(await running).toEqual({ ok: true, message: 'the sara disk is btrfs now' });
     expect(progress).toContainEqual({ state: 'copying', copied: 10, total: 100 });
