@@ -15,6 +15,7 @@ import {
   runLabel,
   stuckQueued,
   waitLine,
+  atWork,
   stageTone,
   WAITS_LABEL,
   ymd,
@@ -727,7 +728,7 @@ export function IssueCard({
   laid?: boolean;
 } & CardHandlers &
   Picking) {
-  const running = isRunning(card) && card.waitsOn === '';
+  const running = atWork(card);
   const job = d.jobs.some((j) => j.issue === card.id);
   const status = d.statuses.find((s) => s.id === card.status);
   const agent = card.assignee?.kind === 'agent';
@@ -821,7 +822,7 @@ export function IssueRow({
   selected,
   showPick,
 }: { d: DocketBoard; card: DocketCard; status: DocketStatus | undefined } & CardHandlers & Picking) {
-  const running = isRunning(card) && card.waitsOn === '';
+  const running = atWork(card);
   const agent = card.assignee?.kind === 'agent' ? card.assigneeName || card.assignee.agent : '';
   const urgent = card.waitsOn === 'you' || card.waitsOn === 'stuck';
   const failed = d.jobs.some((j) => j.issue === card.id && j.job.state === 'failed');

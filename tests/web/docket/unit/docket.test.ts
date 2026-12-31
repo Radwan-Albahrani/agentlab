@@ -581,6 +581,12 @@ describe('a queued run, in words', () => {
     ]);
   });
 
+  it('says an approved run whose checks wait for someone in its own words, its ring still', () => {
+    const wait = { why: 'person' as const, until: 0, ahead: 0 };
+    const c = { ...queued, stage: 'merge_ok' as const, note: 'Waiting: Sam must approve.', wait };
+    expect([runNote(c, NOW), runHeld(c)]).toEqual(['Waiting: Sam must approve.', 'paused']);
+  });
+
   it('says to try again one that is stuck, and who starts one just queued', () => {
     expect(runNote({ ...queued, waitsOn: 'stuck' }, NOW)).toBe('Hasn’t started · try again');
     expect(runNote(queued, NOW)).toBe('Queued · waiting for atlas to start it');

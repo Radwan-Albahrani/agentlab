@@ -587,7 +587,12 @@ export function fixPrompt(
         `(gh run view <run id> --log-failed ${repo}, the run id is in each link; gh pr checks ${pr}) and fix what they show.`,
     );
   }
-  return `${parts.join('\n\n')}\n\nFix them here${handBack(d, runId, facts)}`;
+  const waits =
+    reviewed || facts.ci !== 'failing'
+      ? ''
+      : '\n\nWhen every failing check left only waits for a person (an approval, a label, a release window), change ' +
+        `nothing and instead write ${folder(d, runId)}/card.json as {"waits": "<who must do what, in one sentence>"}.`;
+  return `${parts.join('\n\n')}\n\nFix them here${handBack(d, runId, facts)}${waits}`;
 }
 
 function fileOf(stage: Stage): string {

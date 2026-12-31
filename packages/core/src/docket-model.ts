@@ -90,8 +90,8 @@ export const STAGES = {
   working: ['pr_open', 'merged', 'finishing', 'done', ...SIDE],
   pr_open: ['reviewing', 'working', 'merged', 'finishing', 'stopping', 'failed'],
   reviewing: ['fixing', 'merge_ok', 'merged', 'finishing', ...SIDE],
-  fixing: ['reviewing', 'merged', 'finishing', ...SIDE],
-  merge_ok: ['merging', 'merged', 'finishing', 'reviewing', 'fixing', 'stopping', 'failed'],
+  fixing: ['reviewing', 'merge_ok', 'merged', 'finishing', ...SIDE], // merge_ok: what still fails waits for a person
+  merge_ok: ['merging', 'merged', 'finishing', 'reviewing', 'fixing', 'blocked', 'stopping', 'failed'],
   merging: ['merged', 'finishing', 'merge_ok', 'fixing', 'failed'],
   finishing: ['merged', ...SIDE], // the pull request is merged; its chat does what "done when" still asks
   merged: [],
@@ -154,8 +154,9 @@ export const RUNNING: readonly Stage[] = [
 
 // Why a queued run has not started: usage, every pooled account is at its limit until `until` (epoch ms, 0: not
 // known); slot, its agent's steps are all busy and `ahead` runs wait before it; agent, Docket can't reach its agent;
-// review, its pull request is with the companion, `review` says where.
-export const WAITS = ['usage', 'slot', 'agent', 'review'] as const;
+// review, its pull request is with the companion, `review` says where. person (an approved run, not a queued one):
+// its failing checks wait for someone, as its detail says.
+export const WAITS = ['usage', 'slot', 'agent', 'review', 'person'] as const;
 // Where the companion's review is: queued behind `ahead` others, running since `since` (epoch ms), or waiting, as `words`.
 export const REVIEW_SIGNS = ['queued', 'running', 'waiting'] as const;
 export const ReviewSign = z.object({
@@ -262,6 +263,7 @@ export const RUN_TEXT = {
   result: 8000, // what a run that ends without a pull request did or found
   criterion: 300, // one of what says the issue is done
   proof: 1000, // how one of them is met
+  waits: 300, // who must do what, for failing checks no code can fix
 } as const;
 export const PLAN_COUNT = { steps: 30, reasons: 10, touches: 100, doneWhen: 5 } as const;
 

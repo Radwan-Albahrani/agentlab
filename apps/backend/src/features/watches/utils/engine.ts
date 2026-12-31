@@ -2505,7 +2505,8 @@ async function onward(
       dropFix(d, w, hit, look.ended || 'its run was stopped');
       return false;
     case 'merge_ok':
-      return !(await ready(d, w, hit, look));
+      // while its checks wait for a person it is not offered: it is looked at again until they pass
+      return look.waiting || !(await ready(d, w, hit, look));
     case 'queued':
     case 'planning':
     case 'plan_ok':

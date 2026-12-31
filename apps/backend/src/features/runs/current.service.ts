@@ -53,7 +53,8 @@ export class RunsCurrentService extends Context.Service<
         Effect.gen(function* waitsOn() {
           const agent = issue.assignee?.kind === 'agent' ? issue.assignee.agent : (run?.agent ?? '');
           const owner = yield* access.ownerOf(agent);
-          const byHand = run?.stage === 'merge_ok' && board.pipeline.merge === 'never';
+          // not while its checks wait for someone: it cannot be merged yet
+          const byHand = run?.stage === 'merge_ok' && board.pipeline.merge === 'never' && run.wait?.why !== 'person';
           const asks = issue.start?.state === 'ask' || (isRunning(run) && run.ask !== null) || byHand;
           if (asks) return owner === viewer ? 'you' : 'someone';
           if (run?.stage === 'failed' || run?.halt?.state === 'stuck' || issue.linearSync.state === 'error')

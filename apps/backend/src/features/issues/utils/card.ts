@@ -49,7 +49,7 @@ export function cardOf(issue: IssueRow, board: BoardRow, viewer: string, got: Lo
   const note =
     issue.start?.state === 'wip' || issue.start?.state === 'blocked'
       ? issue.start.why
-      : run?.stage === 'merge_ok' && board.pipeline.merge === 'never'
+      : run?.stage === 'merge_ok' && board.pipeline.merge === 'never' && run.wait?.why !== 'person'
         ? `Ready to merge: merge it on GitHub (${run.pr?.url ?? ''}).`
         : (run?.detail ?? '');
   const wait =

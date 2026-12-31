@@ -46,6 +46,7 @@ export const PipelineContext = z.looseObject({
   reminders: z.number(), // missing hand-overs reminded in this stage
   continues: z.number(), // restart-cut turns told to carry on in this stage
   hold: z.enum([...HOLDS, '']), // why a chat stage is stuck ('' : it is not)
+  waiting: z.boolean(), // in merge_ok: its failing checks wait for a person, so no merge is asked
 });
 export type PipelineContext = z.infer<typeof PipelineContext>;
 
@@ -76,6 +77,9 @@ export type PipelineEvent =
   // goes to the merge; the others go to a fix round (or to the owner once the rounds ran out)
   | { type: 'reviewed'; verdict: 'approve' | 'changes'; open?: number; ciFailing?: boolean }
   | { type: 'fixed' }
+  | { type: 'waits' } // the CI fix round found nothing to fix: what still fails waits for a person
+  | { type: 'wait_over' } // no check fails or runs any more
+  | { type: 'checks_failed' } // while it waits, a check fails that did not before
   | { type: 'moved' } // an approved PR has commits its review did not see: it is reviewed again
   | { type: 'merge_answer'; yes: boolean }
   | { type: 'auto_merge'; lowRisk: boolean } // merge setting low_risk: the agent checked CI, risk and files
@@ -254,6 +258,8 @@ export const pipeline = setup({
     approved: ({ event }) =>
       event.type === 'reviewed' && event.verdict === 'approve' && !event.open && event.ciFailing !== true,
     roundsLeft: ({ context }) => context.rounds < context.settings.rounds,
+    waiting: ({ context }) => context.waiting,
+    waitingRoundsLeft: ({ context }) => context.waiting && context.rounds < context.settings.rounds,
     mayAutoMerge: ({ context, event }) =>
       event.type === 'auto_merge' && context.settings.merge === 'low_risk' && event.lowRisk && !context.risky,
     mergeYes: ({ event }) => event.type === 'merge_answer' && event.yes,
@@ -290,6 +296,8 @@ export const pipeline = setup({
     rememberVerdict: assign({ verdict: ({ event }) => (event.type === 'reviewed' ? event.verdict : '') }),
     rememberHold: assign({ hold: ({ event }) => (event.type === 'stalled' ? event.why : '') }),
     clearHold: assign({ hold: '' as const }),
+    startWaiting: assign({ waiting: true }),
+    stopWaiting: assign({ waiting: false }),
     countReview: assign({ reviews: ({ context }) => context.reviews + 1 }),
     countRound: assign({ rounds: ({ context }) => context.rounds + 1 }),
     resetRounds: assign({ rounds: 0 }),
@@ -335,6 +343,7 @@ export const pipeline = setup({
     reminders: 0,
     continues: 0,
     hold: '',
+    waiting: false,
   }),
   states: {
     queued: {
@@ -420,13 +429,20 @@ export const pipeline = setup({
       ...watched('fixing'),
       on: {
         fixed: { target: 'reviewing', actions: ['countReview', owe({ effect: 'startReview' })] },
+        waits: { target: 'merge_ok', actions: 'startWaiting' },
         question: QUESTION('fixing'),
         ...MERGED, // also a merge that was on its way as its owner asked for a change
         ...STOPPABLE,
       },
     },
     merge_ok: {
+      exit: 'stopWaiting',
       on: {
+        wait_over: { guard: 'waiting', actions: 'stopWaiting' },
+        checks_failed: [
+          { guard: 'waitingRoundsLeft', target: 'fixing', actions: ['countRound', owe({ effect: 'findings' })] },
+          { guard: 'waiting', target: 'blocked', actions: { type: 'blockFrom', params: { from: 'reviewing' } } },
+        ],
         merge_answer: [{ guard: 'mergeYes', target: 'merging', actions: owe({ effect: 'merge' }) }, {}], // a no leaves it open
         auto_merge: { guard: 'mayAutoMerge', target: 'merging', actions: owe({ effect: 'merge' }) },
         merged: MERGED_BY_RUN,
@@ -506,6 +522,7 @@ export const SavedRun = z.looseObject({
     reminders: true,
     continues: true,
     hold: true,
+    waiting: true,
   }),
 });
 export type SavedRun = z.infer<typeof SavedRun>;
@@ -544,6 +561,7 @@ export function restore(saved: SavedRun): PipelineSnapshot {
     reminders: 0,
     continues: 0,
     hold: '',
+    waiting: false,
     ...saved.context,
   });
   if (saved.stuck && !context.hold) context.hold = 'quiet';
@@ -584,7 +602,8 @@ export function askOf(snapshot: PipelineSnapshot, mergeAnswered = false): Ask | 
   if (stuckOf(snapshot)) return 'stalled';
   if (stage === 'plan_ok') return 'plan';
   if (stage === 'blocked') return 'question';
-  if (stage === 'merge_ok' && snapshot.context.settings.merge === 'ask' && !mergeAnswered) return 'merge';
+  const { settings, waiting } = snapshot.context;
+  if (stage === 'merge_ok' && settings.merge === 'ask' && !mergeAnswered && !waiting) return 'merge';
   return null;
 }
 

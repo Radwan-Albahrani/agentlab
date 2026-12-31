@@ -187,6 +187,7 @@ const runLook = (o: Partial<RunLook> = {}): RunLook => ({
   pr: null,
   review: { head: '', url: '', summary: '' },
   ci: '',
+  waiting: false,
   card: CARD,
   chats: [RUN_CHAT],
   ended: '',
@@ -2746,6 +2747,20 @@ describe('the fix', () => {
     expect(rig.asked.find((a) => a.startsWith('pr merge'))).toBe(
       'pr merge 131 -R acme/api --squash --match-head-commit h132',
     );
+  });
+
+  test('a run whose checks wait for a person is not offered until they pass', async () => {
+    const { id, hit } = await triagedOurs();
+    rig.gh['api user'] = 'sara-gh';
+    rig.gh['pr view 131'] = pr131();
+    await engine.fix(rig.d, { watchId: id, hitId: hit }, noop);
+    await follow(id, hit, { ...approved(), ci: 'failing', waiting: true });
+    expect([store.hitRow(rig.d, hit)?.fixState, job('watch-review')?.delayMs]).toEqual([
+      'pr_open',
+      engine.REVIEW_POLL_MS,
+    ]);
+    await follow(id, hit, approved());
+    expect(store.hitRow(rig.d, hit)?.fixState).toBe('waiting_owner');
   });
 
   test('an Undo once GitHub is merging is refused: it never says nothing was merged while it merges', async () => {
