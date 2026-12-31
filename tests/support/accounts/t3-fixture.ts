@@ -7,6 +7,7 @@ export interface FixtureThread {
   deleted: string | null;
   createdBy: string;
   worktree?: string; // the checkout the chat works in
+  group?: { id: string; name: string }; // the group of the owner's list it is in
 }
 
 export function writeThreads(path: string, threads: FixtureThread[]): void {
@@ -27,7 +28,11 @@ export function writeThreads(path: string, threads: FixtureThread[]): void {
         t.id,
         t.updated,
         t.deleted,
-        JSON.stringify({ createdBy: t.createdBy, ...(t.worktree ? { worktreePath: t.worktree } : {}) }),
+        JSON.stringify({
+          createdBy: t.createdBy,
+          ...(t.worktree ? { worktreePath: t.worktree } : {}),
+          ...(t.group ? { group: t.group } : {}),
+        }),
       );
   } finally {
     db.close();

@@ -123,6 +123,8 @@ export class FakeT3 {
   stopIgnored = false; // T3 takes a stop, but the run goes on
   stops: string[] = []; // the chats a stop was asked for
   settledChats: string[] = []; // the chats put out of the owner's active list, in order
+  grouped: { thread: string; beside: string[]; group: string }[] = []; // each chat put in a group, in order
+  groupRefused = ''; // T3 refuses a group, saying this
   private runs = 0;
 
   private readonly now: () => number;
@@ -304,6 +306,12 @@ export class FakeT3 {
         this.settledChats.push(thread);
       }),
     restarted: Effect.sync(() => this.started),
+    joinGroup: (thread: string, beside: readonly string[], otherwise: { name: string }) =>
+      Effect.suspend((): Effect.Effect<void, T3Refused> => {
+        if (this.groupRefused) return Effect.fail(T3Refused.of(`group a chat: ${this.groupRefused}`));
+        this.grouped.push({ thread, beside: [...beside], group: otherwise.name });
+        return Effect.void;
+      }),
   });
 
   private newest(chat: FakeChat): T3Run | undefined {

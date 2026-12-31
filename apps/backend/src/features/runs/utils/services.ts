@@ -12,6 +12,7 @@ import type { Facts, PipelineDeps } from './pipeline.ts';
 import type { ToDocket } from '@/features/agent-link/index.ts';
 import type { Lane, ReportInput } from './owed.ts';
 import { Database, type Db } from '@/core/database.ts';
+import { ChatsRepository } from '@/features/chats/index.ts';
 import { pullState, type PullState } from '@/features/github/index.ts';
 import { ReviewsService } from '@/features/reviews/index.ts';
 import { RunsFolderService } from '@/features/runs/folder.service.ts';
@@ -64,11 +65,14 @@ export interface RunJobs {
 }
 export class Jobs extends Context.Service<Jobs, RunJobs>()('docket/Jobs') {}
 
-export type Services = Deps | T3 | Link | GitHub | Jobs | RunsRepository | ReviewsService | RunsFolderService;
+export type Services =
+  Deps | T3 | Link | GitHub | Jobs | RunsRepository | ReviewsService | RunsFolderService | ChatsRepository;
 
-// The runs' and the hand-overs' rows, on runs.db.
-export const storageLayer = (db: Db): Layer.Layer<RunsRepository | ReviewsService> =>
-  Layer.mergeAll(RunsRepository.layer, ReviewsService.layer).pipe(Layer.provide(Database.layer(db)));
+// The runs', the hand-overs' and the chats' rows, on runs.db.
+export const storageLayer = (db: Db): Layer.Layer<RunsRepository | ReviewsService | ChatsRepository> =>
+  Layer.mergeAll(RunsRepository.layer, ReviewsService.layer, ChatsRepository.layer).pipe(
+    Layer.provide(Database.layer(db)),
+  );
 
 // One call out: a timeout, a few quick tries for a blip, the rest typed.
 function call<A, E extends DocketError>(

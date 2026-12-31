@@ -15,7 +15,7 @@ import { RunsFolderService } from '@/features/runs/folder.service.ts';
 import { RunsRepository, type EffectRow } from '@/features/runs/repository.ts';
 import { seen } from '@/core/utils/chat-runs.ts';
 import { briefs } from '@/features/briefs/index.ts';
-import type { ChatRuns } from '@/features/chats/index.ts';
+import { ChatsRepository, joinReviews, type ChatRuns } from '@/features/chats/index.ts';
 import type { Lane, Owed, Sent } from './owed.ts';
 import {
   boardless,
@@ -554,6 +554,7 @@ function startReview(
       chats.review = thread;
       Object.assign(f, { reviewBy: 'agent', reviewPlan: plan });
     }).pipe(Effect.ignore);
+    yield* joinReviews(t3, thread, yield* (yield* ChatsRepository).reviews());
     return DONE;
   });
 }

@@ -232,6 +232,7 @@ export async function openChat(item: Queued, e: ReviewEntry, requestId: string):
     requestId,
     plan?.reviewer.model ?? 'default',
     plan?.reviewer.effort,
+    'review',
   );
   if (!tid) throw new StartFailedError(`T3 didn't start the chat: ${err}`);
   const known = Object.entries(state.tasks).find(([, t]) => t.thread === tid);

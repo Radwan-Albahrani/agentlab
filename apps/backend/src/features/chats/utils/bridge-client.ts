@@ -224,6 +224,7 @@ export async function startThread(
   requestId: string,
   tier: 'default' | 'leafy' | Tier = 'default',
   effort?: Effort,
+  purpose?: 'review', // what the chat is for, when the agent treats it its own way
 ): Promise<[string | null, string, (number | null)?]> {
   try {
     const { threadId } = await api().start({
@@ -234,6 +235,7 @@ export async function startThread(
       companion: config().id,
       tier,
       ...(effort ? { effort } : {}),
+      ...(purpose ? { purpose } : {}),
     });
     return [threadId, ''];
   } catch (error) {

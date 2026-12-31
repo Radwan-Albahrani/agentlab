@@ -157,6 +157,14 @@ test('chat states come with their run time in ms, a missing chat is absent, and 
   expect(await t3.unsettle('T1')).toMatchObject({ ok: false, refused: true });
 });
 
+test('a start says what the chat is for only when it is told', async () => {
+  agent({ '/api/t3/start': { threadId: 'T1' } });
+  await t3.startThread('/workspace/app', 'A chat', 'Hi', 'req-1');
+  await t3.startThread('/workspace/app', 'Review acme/api#7', 'Hi', 'req-2', 'standard', undefined, 'review');
+  expect(calls[0]?.body).not.toHaveProperty('purpose');
+  expect(calls[1]?.body).toMatchObject({ purpose: 'review' });
+});
+
 test('a start the agent refuses for its usage limit says when the limit resets', async () => {
   agent({
     '/api/t3/start': () =>

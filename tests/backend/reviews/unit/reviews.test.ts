@@ -272,7 +272,12 @@ describe('the PR list', () => {
 
 describe('starting a review', () => {
   test('a review starts a lead chat with the pr and a private token', async () => {
+    const opened = spyOn(t3, 'startThread').mockImplementation((project, title, message) => {
+      told.push([project, title, message]);
+      return Promise.resolve(['T_REV1', '']);
+    });
     const task = await started();
+    expect(opened.mock.calls.at(-1)?.[6]).toBe('review'); // the agent is told it is a review's chat
     const [project, title, message] = told[0] ?? ['', '', ''];
     expect(project).toBe('/workspace/platform');
     expect(title.startsWith('Review app#5922')).toBe(true);

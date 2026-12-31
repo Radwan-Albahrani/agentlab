@@ -8,7 +8,7 @@ import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { add } from '@agentlab/platform/queue';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
 import type { BridgeDeps } from '#backend/src/features/chats/utils/bridge.ts';
-import { release, useCompanions } from '#backend/src/features/chats/index.ts';
+import { release, REVIEWS_GROUP, useCompanions } from '#backend/src/features/chats/index.ts';
 import { loginChangedAt } from '#backend/src/features/sign-ins/index.ts';
 import * as companions from '#backend/src/features/companions/utils/records.ts';
 import { eq } from 'drizzle-orm';
@@ -19,7 +19,7 @@ import { dispatch, savedAt } from '#tests/support/accounts/world.ts';
 import { appFeaturesOf, chatsRoutesOf, featuresOf } from '#tests/support/accounts/layers.ts';
 import { MIGRATIONS } from '#backend/src/core/database.ts';
 import { openMigrated } from '#tests/support/migrated.ts';
-import { fakeT3Mcp, t3Sessions, testCtx, type FakeMcp, type TestCtx } from '#tests/support/accounts/agent.ts';
+import { fakeT3Mcp, t3Sessions, testCtx, until, type FakeMcp, type TestCtx } from '#tests/support/accounts/agent.ts';
 import { writeProjects, writeRuns, writeThreads } from '#tests/support/accounts/t3-fixture.ts';
 import { resetTiers } from '#packages/t3/src/tiers.ts';
 import { CLAUDE, CODEX, listing, manifestFile, tiersOf } from '#tests/support/t3-models.ts';
@@ -415,6 +415,68 @@ describe('the bridge', () => {
     ctx.sh.answer = (argv) => (argv[1] === 'thread' ? { code: 1, stdout: '', stderr: 'db locked' } : undefined);
     const refused = await post('/api/t3/start', { requestId: 'r1', message: 'x' });
     expect([refused.status, String(refused.body['error']).endsWith('db locked')]).toEqual([502, true]);
+  });
+
+  // a T3 whose every start opens the next chat, with its group commands
+  const reviewing = async (tools: Parameters<typeof fakeT3Mcp>[0] = {}) => {
+    const ctx = testCtx();
+    let n = 0;
+    ctx.sh.answer = (argv) => {
+      if (argv[1] !== 'thread') return undefined;
+      n += 1;
+      return { code: 0, stdout: JSON.stringify({ threadId: `t${n}` }), stderr: '' };
+    };
+    const mcp = fakeT3Mcp(tools);
+    stops.push(mcp.stop);
+    const bridge = await bridged(ctx, mcp);
+    const start = (requestId: string, extra: Record<string, unknown> = { purpose: 'review' }) =>
+      bridge.post('/api/t3/start', { requestId, message: 'Review acme/api#7', ...extra });
+    const grouped = () => mcp.calls.filter((c) => c.tool === 'thread.group.set').map((c) => c.arguments);
+    const purposes = () =>
+      bridge.db
+        .select()
+        .from(chats)
+        .all()
+        .map((c) => [c.threadId, c.purpose]);
+    return { ...bridge, ctx, start, grouped, purposes };
+  };
+
+  test('a review’s chat joins the reviews’ group once, as it opens; other chats are left alone', async () => {
+    const { start, grouped, purposes, post } = await reviewing();
+    expect((await start('r1')).body).toEqual({ threadId: 't1' });
+    expect(await until(grouped, (calls) => calls.length > 0)).toMatchObject([
+      { threadId: 't1', group: { id: REVIEWS_GROUP.id, name: 'Reviews' } },
+    ]);
+    // the same start again, a later message into it, and an older companion's start with no purpose
+    await start('r1');
+    await post('/api/t3/settle', { thread: 't1' });
+    await post('/api/t3/unsettle', { thread: 't1' });
+    expect((await start('r2', {})).body).toEqual({ threadId: 't2' });
+    await Bun.sleep(100);
+    expect(grouped()).toHaveLength(1);
+    expect(purposes()).toEqual([
+      ['t1', 'review'],
+      ['t2', 'bridge'],
+    ]);
+  });
+
+  test('a new review chat follows the group the owner has the others in, whatever they named it', async () => {
+    const { ctx, start, grouped, db } = await reviewing();
+    mkdirSync(dirname(ctx.paths.t3Db), { recursive: true });
+    writeThreads(ctx.paths.t3Db, [
+      { id: 'old', updated: '2026-01-01', deleted: null, createdBy: 'agent', group: { id: 'g1', name: 'PRs' } },
+    ]);
+    db.insert(chats).values({ threadId: 'old', purpose: 'review', createdMs: 1 }).run();
+    await start('r1');
+    expect(await until(grouped, (calls) => calls.length > 0)).toMatchObject([
+      { threadId: 't1', group: { id: 'g1', name: 'PRs' } },
+    ]);
+  });
+
+  test('a T3 that refuses groups still starts the review', async () => {
+    const { start, grouped } = await reviewing({ 'thread.group.set': () => new Error('no such command') });
+    expect(await start('r1')).toEqual({ status: 200, body: { threadId: 't1' } });
+    expect(await until(grouped, (calls) => calls.length > 0)).toHaveLength(1);
   });
 
   test('escalate sets the default', async () => {
