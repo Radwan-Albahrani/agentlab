@@ -104,7 +104,7 @@ import {
   type Kind,
 } from './sheets';
 import { NoBoards, OtherBoards } from './NoBoards';
-import { ArchivedSheet, DeleteBoard, doomedOf, useArchiveBoard, type Doomed } from './BoardEnds';
+import { ArchivedSheet, DeleteBoard, RenameBoard, doomedOf, useArchiveBoard, type Doomed } from './BoardEnds';
 
 // Docket's board: its issues as To do, a board or a list, filtered by a view, with Linear's keys on a desktop and a
 // selection bar for the picked ones. An issue opens as its own page; the board's settings are pages too.
@@ -411,6 +411,7 @@ function BoardView({
   const [switching, setSwitching] = useState(false);
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [doomed, setDoomed] = useState<Doomed | null>(null);
+  const [renaming, setRenaming] = useState(false);
   const archiveBoard = useArchiveBoard();
   const [newBoard, setNewBoard] = useState<Kind | null>(making ? 'team' : null);
   const [options, setOptions] = useState(false);
@@ -759,6 +760,17 @@ function BoardView({
             icon: 'people',
             onSelect: () => {
               settings('members');
+            },
+          },
+        ]
+      : []),
+    ...(canOwn
+      ? [
+          {
+            label: 'Rename board…',
+            icon: 'edit' as const,
+            onSelect: () => {
+              setRenaming(true);
             },
           },
         ]
@@ -1184,6 +1196,13 @@ function BoardView({
         }}
       />
       <ArchivedSheet open={archivedOpen} onOpenChange={setArchivedOpen} archived={all.archived} />
+      <RenameBoard
+        board={d.board}
+        open={renaming}
+        onClose={() => {
+          setRenaming(false);
+        }}
+      />
       <DeleteBoard
         board={doomed}
         onClose={() => {
