@@ -60,7 +60,8 @@ export class CleanupCachesService extends Context.Service<CleanupCachesService, 
         if (newest.has(name) || (c.only && !c.only.test(name))) continue;
         const use = useOf(cache, name);
         if (c.unlinked && use.linked) continue;
-        if (now - use.last >= (over ? (c.rest ?? 0) : days * DAY_MS)) out.push([name, use]);
+        const unused = now - use.last;
+        if (over ? !c.rest || unused >= c.rest : unused >= days * DAY_MS) out.push([name, use]);
       }
       return out;
     };
