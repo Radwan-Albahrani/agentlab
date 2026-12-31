@@ -1,6 +1,6 @@
 // Build runs end to end on a real queue: `shared-build run` in an agent's home, the watcher's intake and job, and a
 // docker that is a map. Never the real one.
-import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -300,6 +300,22 @@ describe.skipIf(!socket)('build runs', () => {
     expect(execs).toEqual([
       ['docker', 'exec', '--workdir', '/workspace/app', 'agent-id', 'shared-build', 'put', key, 'out.apk'],
     ]);
+  });
+
+  test('a build that ends while the watcher looks at its job keeps its own end', async () => {
+    await cli(['run', 'app', '--detach', '--', 'make']).code;
+    await until(() => state('app').state === 'running');
+    stop.abort();
+    await ticks;
+    const real = queue.getJob.bind(queue);
+    spyOn(queue, 'getJob').mockImplementation(async (id) => {
+      const job = await real(id);
+      if (running()) finish(0);
+      for (let i = 0; i < 300 && (await job?.getState()) !== 'completed'; i++) await Bun.sleep(10);
+      return job;
+    });
+    await tick(Date.now() + 86_400_000);
+    expect(state('app')).toMatchObject({ state: 'succeeded', exit: 0 });
   });
 
   test('off, or a firewall that does not name the job: said with its own code, nothing started', async () => {
