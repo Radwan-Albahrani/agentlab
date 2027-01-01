@@ -32,6 +32,8 @@ interface Disks {
     perPerson: boolean,
     poolImage: string,
   ) => Effect.Effect<Usage['images']>;
+  // Bytes freed in the mounted disks that their images still take on the machine's disk, until a trim.
+  readonly held: (images: Readonly<Record<string, string>>, mounts?: string) => number;
   // Each disk's conversion under way: 'pool' holds every agent, a person's disk theirs.
   readonly converts: (host: Host, agents: readonly Agent[]) => Effect.Effect<Record<string, Convert>>;
   readonly mountPoints: (mounts?: string) => Effect.Effect<Set<string>>;
@@ -108,6 +110,16 @@ export class StorageDisksService extends Context.Service<StorageDisksService, Di
           }
           return out;
         }),
+      held: (images, mounts = MOUNTS) => {
+        let bytes = 0;
+        for (const [unit, image] of Object.entries(images)) {
+          const st = statSync(image, { throwIfNoEntry: false });
+          // an image written out in full never gives space back
+          if (!st || st.blocks * 512 >= st.size || !isMounted(unit, mounts)) continue;
+          bytes += Math.max(0, st.blocks * 512 - useOf(unit).used);
+        }
+        return bytes;
+      },
       converts: (host, agents) =>
         Effect.gen(function* converting() {
           const out: Record<string, Convert> = {};

@@ -75,6 +75,36 @@ describe('fill alerts', () => {
   });
 });
 
+describe('freed space the agents disks hold back', () => {
+  const sparse = (size: number): { image: string; mounts: string; unit: string } => {
+    const unit = mkdtempSync(join(tmpdir(), 'held-'));
+    const image = join(unit, 'pool.img');
+    const fd = openSync(image, 'w');
+    ftruncateSync(fd, size);
+    closeSync(fd);
+    const mounts = join(unit, 'mounts');
+    writeFileSync(mounts, `/dev/loop9 ${unit} btrfs rw 0 0\n`);
+    return { image, mounts, unit };
+  };
+
+  test('is what an image takes past what its disk uses; a missing, unmounted or fully written image holds none', () => {
+    const { image, mounts, unit } = sparse(1e10);
+    expect(disks.held({ [unit]: image }, mounts)).toBe(0); // the disk uses more than the image takes
+    expect(disks.held({ [unit]: join(unit, 'none.img') }, mounts)).toBe(0);
+    expect(disks.held({ '/p/elsewhere': image }, mounts)).toBe(0);
+    writeFileSync(image, 'x'.repeat(8192));
+    expect(disks.held({ [unit]: image }, mounts)).toBe(0);
+  });
+
+  test('starts a trim once it is 4 GB, at most every 10 minutes', () => {
+    const at = Date.now();
+    expect(storage.heldDue(3.9e9, {}, at)).toBe(false);
+    expect(storage.heldDue(4e9, {}, at)).toBe(true);
+    expect(storage.heldDue(9e9, { trimmed: at - 9 * MINUTE_MS }, at)).toBe(false);
+    expect(storage.heldDue(9e9, { trimmed: at - 10 * MINUTE_MS }, at)).toBe(true);
+  });
+});
+
 test('a finished cleanup makes the breakdown stale', () => {
   const { host } = fakeHost();
   const scanned = Date.now() - MINUTE_MS;

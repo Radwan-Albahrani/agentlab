@@ -1935,6 +1935,9 @@ keep current plus one. The janitor removes T3 worktrees that are idle and safe (
 idle package caches. Backups are rotated to their cap. `agentlab-fstrim.timer` trims the pool and `/` every
 4 hours, since the sparse pool image and the WSL disk only shrink after a trim. A WSL disk that reads as filling up is
 trimmed first; people and agents are told only if it still is at the next measurement, or at once when builds are already refused.
+While agents write all the time the kernel's own discards (`discard=async`) fall behind, so the storage check also trims once the
+agents' disks hold back 4 GB of freed space, at most every 10 minutes, and that space counts as free on the WSL disk unless
+builds are already refused.
 
 **New worktrees have their packages.** On an agent's btrfs disk, `git worktree add` (the image's git shim,
 `agent-git-worktree`) clones the worktree copy-on-write from the main checkout, with that checkout's index, so git does

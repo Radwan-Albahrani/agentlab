@@ -9,6 +9,7 @@ import {
   refusal,
   SHARES,
   summarize,
+  withHeld,
   WARN_FREE,
 } from '#packages/core/src/storage.ts';
 
@@ -91,5 +92,25 @@ describe('the folders kept in the pool', () => {
     expect(got.find(([n]) => n === 'queues')).toEqual(['queues', '/srv/al/queues', '/srv/al/agents/.agentlab/queues']);
     expect(got.find(([n]) => n === 'build-cache')?.[1]).toBe('');
     expect(poolFolders('/srv/al', '').map(([n]) => n)).not.toContain('host-agent');
+  });
+});
+
+describe('freed space a trim gives back', () => {
+  const at = (free: number) => summarize(100 * G, { pool: 60 * G }, 1, diskOf(137 * G, free));
+
+  test('counts as free, so a disk that only waits for a trim is not full', () => {
+    expect(at(27 * G).level).toBe('warn');
+    const b = withHeld(at(27 * G), 7 * G);
+    expect([b.level, b.wsl?.level, b.wsl?.free]).toEqual(['ok', 'ok', 34 * G]);
+    expect(withHeld(at(20 * G), 4 * G).level).toBe('warn'); // still full without it
+  });
+
+  test('never eases a disk about to be full, a full pool or a server with no such disk', () => {
+    const full = at(3 * G);
+    expect(withHeld(full, 20 * G)).toBe(full);
+    const pool = summarize(100 * G, { pool: 96 * G }, 1, diskOf(137 * G, 27 * G));
+    expect(withHeld(pool, 9 * G).level).toBe('block');
+    const none = summarize(100 * G, { pool: 60 * G }, 1);
+    expect(withHeld(none, 9 * G)).toBe(none);
   });
 });

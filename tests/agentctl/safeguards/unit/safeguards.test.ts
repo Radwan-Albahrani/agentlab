@@ -645,6 +645,17 @@ test("the regular trim covers / and agentlab's disks, and logs each run", async 
   });
   expect(p.exitCode).toBe(0);
   expect(readFileSync(log, 'utf8')).toMatch(/^\d+ ok; \/: 1\.5 GiB \(1610612736 bytes\) trimmed on \/dev\/sde\n$/);
+  // two folders of one disk: it is trimmed once; a folder whose disk cannot be told still is
+  writeFileSync(join(bin, 'mountpoint'), '#!/bin/bash\n');
+  writeFileSync(join(bin, 'findmnt'), '#!/bin/bash\ncase "$3" in /a*) echo /dev/loop0 ;; esac\n');
+  chmodSync(join(bin, 'findmnt'), 0o755);
+  writeFileSync(
+    join(dir, 'fstrim'),
+    guards.fstrimScript(['/a', '/a/b', '/c', '/d']).replaceAll(guards.files.fstrimLog, log),
+  );
+  Bun.spawnSync(['bash', join(dir, 'fstrim')], { env: { ...process.env, PATH: `${bin}:${process.env['PATH']}` } });
+  const last = readFileSync(log, 'utf8').trim().split('\n').at(-1) ?? '';
+  expect([...last.matchAll(/; (\S+):/g)].map((m) => m[1])).toEqual(['/a', '/c', '/d']);
 });
 
 test('doctor checks the journal, BuildKit’s GC and that the trim ran ok in the last 2 days', async () => {
