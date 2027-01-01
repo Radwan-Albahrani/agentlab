@@ -19,7 +19,7 @@ import {
 import { SECOND_MS } from '@agentlab/platform/utils/time';
 import type { z } from 'zod';
 import type { ThrottleJob } from './scheduler.ts';
-import { ALIVE_EVERY_MS, MAX_WAIT_MS } from './settings.ts';
+import { ALIVE_EVERY_MS, MAX_WAIT_MS, UNTIMED_MS } from './settings.ts';
 
 // The spool's files keep epoch seconds (the shim of an agent not yet updated writes and reads them so): this code holds
 // epoch ms and converts where it reads or writes a file.
@@ -132,6 +132,7 @@ export function jobs(dir: SpoolDir, agent: string): ThrottleJob[] {
       estimateMb: meta.data.estimate_mb ?? 0,
       known: false,
       quick: false,
+      usualMs: UNTIMED_MS,
       review: meta.data.review === true,
       jobCores: meta.data.job_cores,
       cores: 0,

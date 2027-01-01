@@ -59,6 +59,22 @@ export function describe(tool: string, args: readonly string[], project: Project
   return [`${learned.join(' ')} @ ${project.learns}`, `${command.join(' ')} · ${project.label}`];
 }
 
+const RUNS_A_FILE = /(^|\/)(tsx|ts-node|vite-node|node|bun|deno|python3?)$/; // the file after one of these is the program
+
+// The signature with the files a command works on left out: a lint of a new file is judged by lints of other files.
+// undefined when it names none.
+export function alikeOf(signature: string): string | undefined {
+  const at = signature.lastIndexOf(' @ ');
+  if (at === -1) return undefined;
+  const words = signature.slice(0, at).split(' ');
+  const alike = words.map((w, i) => {
+    const before = words[i - 1] ?? '';
+    if (i < 2 || RUNS_NEXT.has(before) || RUNS_A_FILE.test(before)) return w;
+    return /\.[a-z]\w*$/i.test(w) ? '<file>' : w;
+  });
+  return alike.includes('<file>') ? `${alike.join(' ')}${signature.slice(at)}` : undefined;
+}
+
 // Memory left under this agent's own limit from its cgroup's memory.max, memory.current and memory.stat (file cache
 // counts as free); as good as unlimited when unknown.
 export function roomOf(max: string, current: string, stat: string): number {

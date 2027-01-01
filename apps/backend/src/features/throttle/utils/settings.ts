@@ -16,6 +16,7 @@ export const STALE_MS = 45 * SECOND_MS; // a job whose shim stopped reporting th
 export const POLL_MS = 500;
 export const ALIVE_EVERY_MS = 2 * SECOND_MS; // broker.alive is refreshed this often; the shim trusts it for BROKER_FRESH_MS (10 s)
 
+export const UNTIMED_MS = MINUTE_MS; // how long a job never timed is taken to run
 export const QUICK_MS = 15 * SECOND_MS; // a job that mostly ends within this waits only for memory
 export const IDLE_CORES = 0.2; // a settled job using less is an open dev server or a watcher: nobody gives way to it
 export const DEFAULT_CORES = 1; // what a job is taken to use until measured: a long wait costs more than one busy start

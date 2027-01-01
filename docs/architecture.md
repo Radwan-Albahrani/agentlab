@@ -2246,9 +2246,11 @@ an update) can take the host's other services down with it. Every safeguard belo
   children included, the most of its last few runs; 1 until measured), and starts one only while it fits in its agent's
   job cores beside what that container keeps busy now (running jobs, dev servers, browsers) and what its running jobs are
   still expected to take in their first 30 seconds (an older one, such as a dev server, counts for what it uses now).
-  Only while another heavy job of that agent runs; light jobs pass; the longest wait is unchanged.
+  Only while another heavy job of that agent runs; light jobs pass. A job waits for cores no longer than it usually runs
+  (a minute until timed): past that, sharing them costs it less than waiting. Memory still holds it.
 - Memory peaks and cores are learned per command, repository and folder inside it, so every worktree of a repository
-  shares what was measured, and runs of single test files share one entry. A light job (little memory, or most of its
+  shares what was measured, and runs of single test files share one entry. A command on a file it never ran on (a lint
+  of a new file) is judged by its runs on other files of that repository. A light job (little memory, or most of its
   last runs ended within 15 seconds) passes the processor, cores, disk-pressure and gap rules, and nobody gives way to
   an open dev server that sits idle.
 - **Heavy programs are learned.** The shim queues a fixed list of tools (its `TOOLS` line) and whatever the broker

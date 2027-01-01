@@ -88,6 +88,7 @@ export class ThrottleBrokerService extends Context.Service<ThrottleBrokerService
           const program = learned[agent]?.[job.tool];
           if (program && !job.known) job.estimateMb = Math.round(program.peakMb * PEAK_MARGIN);
           job.quick = yield* peaks.quick(job.signature);
+          job.usualMs = yield* peaks.usualMs(job.signature);
         }
         return live;
       });
