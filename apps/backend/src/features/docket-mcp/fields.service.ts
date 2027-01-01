@@ -26,6 +26,7 @@ import { McpRefused } from './errors.ts';
 import { DocketMcpScopeService } from './scope.service.ts';
 import { DocketMcpViewService } from './view.service.ts';
 import { priorityOf, str, type Args } from './utils/args.ts';
+import { noStatus, statusMeant } from './utils/statuses.ts';
 import type { Out } from './utils/view.ts';
 
 export class DocketMcpFieldsService extends Context.Service<
@@ -121,11 +122,10 @@ export class DocketMcpFieldsService extends Context.Service<
       newIssue: (who, args, parent) =>
         Effect.gen(function* newIssue() {
           const board = parent ? yield* access.boardOf(parent) : yield* scope.workBoard(who, str(args, 'board'));
-          const status = str(args, 'status')
-            ? yield* boards.statusByRef(board.id, str(args, 'status'))
-            : yield* boards.roleStatus(board.id, 'backlog');
-          if (!status)
-            return yield* new McpRefused({ message: `No status ${str(args, 'status')}: list_statuses lists them.` });
+          const named = str(args, 'status');
+          const rows = named ? yield* boards.statuses(board.id) : [];
+          const status = named ? statusMeant(rows, named) : yield* boards.roleStatus(board.id, 'backlog');
+          if (!status) return yield* new McpRefused({ message: noStatus(rows, named) });
           const fields = yield* fieldsOf(who, board, { ...args, parent: undefined }, null);
           // unless it names someone (or 'none'), the issue is for the agent's owner, if they can be assigned on this board;
           // on their agents' board it is the agent's own

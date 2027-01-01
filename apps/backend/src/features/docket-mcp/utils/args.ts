@@ -10,7 +10,7 @@ export type Args = Record<string, unknown>;
 export const ISSUE = z.string().describe('An identifier (ENG-12) or id');
 export const BOARD = z.string().optional().describe('A board key (ENG); without it, each of your boards');
 export const PRIORITY = z
-  .union([z.number().int().min(0).max(4), z.enum(PRIORITY_NAMES)])
+  .union([z.number().int().min(0).max(4), z.enum(PRIORITY_NAMES), z.enum(['0', '1', '2', '3', '4'])])
   .describe('0 none, 1 urgent, 2 high, 3 medium, 4 low (or the word)');
 export const HERE = z
   .boolean()
@@ -28,6 +28,22 @@ export const FIELDS = {
   estimate: z.number().int().nullable().optional().describe("Points on the board's scale (list_boards), or null"),
   due: z.string().optional().describe("YYYY-MM-DD, or ''"),
   project: z.string().optional().describe("A project's name (list_projects), or ''"),
+};
+// What update_issue sets, and each change of update_issues.
+export const CHANGES = {
+  ...FIELDS,
+  description: z.string().optional().describe('Markdown, the whole text; for a part use description_edits'),
+  description_edits: z
+    .array(z.object({ old: z.string().min(1), new: z.string() }))
+    .optional()
+    .describe('Replace parts of the description: old is its exact text, found once'),
+  description_append: z.string().optional().describe('Added to the end of the description'),
+  status: z.string().optional().describe('A status name (list_statuses)'),
+  parent: z.string().optional().describe("An issue, or '' for none"),
+  add_labels: z.array(z.string()).optional(),
+  remove_labels: z.array(z.string()).optional(),
+  links: z.array(z.string()).optional().describe('URLs to add, such as its pull request'),
+  comment: z.string().optional().describe('A comment to post with the change (Markdown)'),
 };
 export const FILTERS = {
   board: z.string().optional(),
@@ -65,6 +81,7 @@ export function cursorOf(args: Args): Effect.Effect<number, McpRefused> {
 export function priorityOf(value: unknown): Effect.Effect<number | undefined, McpRefused> {
   if (value === undefined) return Effect.succeed(undefined);
   if (typeof value === 'number') return Effect.succeed(value);
+  if (typeof value === 'string' && /^[0-4]$/.test(value)) return Effect.succeed(Number(value));
   const at = (PRIORITY_NAMES as readonly string[]).indexOf(typeof value === 'string' ? value.toLowerCase() : '');
   if (at < 0) {
     return Effect.fail(new McpRefused({ message: 'A priority is 0 to 4, or none, urgent, high, medium, low.' }));

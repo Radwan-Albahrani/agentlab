@@ -1,6 +1,7 @@
 // The Docket MCP tools, after Linear's MCP server: what an agent's chats may do on the boards its owner gave it and the
 // issues assigned to it, one file per group over the issues, boards and comments services.
 import { Context, Effect, Layer } from 'effect';
+import { DocketMcpBatchMcp } from './batch.mcp.ts';
 import { DocketMcpBoardsMcp } from './boards.mcp.ts';
 import { DocketMcpCommentsMcp } from './comments.mcp.ts';
 import { DocketMcpIssuesMcp } from './issues.mcp.ts';
@@ -13,6 +14,7 @@ export class DocketMcpMcp extends Context.Service<DocketMcpMcp, { readonly defs:
     make: Effect.gen(function* docketMcpMcp() {
       const groups: Record<string, Def> = {
         ...(yield* DocketMcpIssuesMcp).tools,
+        ...(yield* DocketMcpBatchMcp).tools,
         ...(yield* DocketMcpBoardsMcp).tools,
         ...(yield* DocketMcpCommentsMcp).tools,
       };
@@ -21,6 +23,13 @@ export class DocketMcpMcp extends Context.Service<DocketMcpMcp, { readonly defs:
   },
 ) {
   static readonly layer = Layer.effect(this, this.make).pipe(
-    Layer.provide(Layer.mergeAll(DocketMcpIssuesMcp.layer, DocketMcpBoardsMcp.layer, DocketMcpCommentsMcp.layer)),
+    Layer.provide(
+      Layer.mergeAll(
+        DocketMcpIssuesMcp.layer,
+        DocketMcpBatchMcp.layer,
+        DocketMcpBoardsMcp.layer,
+        DocketMcpCommentsMcp.layer,
+      ),
+    ),
   );
 }

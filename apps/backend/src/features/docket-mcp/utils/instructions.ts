@@ -5,6 +5,11 @@ export const INSTRUCTIONS = [
   '- Read before you act: get_issue returns the whole issue in one call: status, people, relations, sub-issues, ' +
     'links and PRs, the agent run, comment threads and recent history. list_issues and list_my_issues find issues; ' +
     'list_statuses, list_labels, list_projects, list_cycles and list_members give the names fields take.',
+  '- One call does it: update_issue sets the status, comments and links together, and changes part of a description ' +
+    '(description_edits, description_append) without sending it again. For two or more issues use create_issues and ' +
+    'update_issues, never one call each.',
+  '- Docket answers at once. Never put its calls in the same step after a slow command (tests, a build, a push): ' +
+    'they wait until it ends. Call Docket first, or in a step of its own.',
   '- A status has a type: backlog, unstarted, started, completed or canceled. Completed and canceled (duplicates ' +
     'too) are closed: never start or work on a closed issue; a person reopens it (but see your agents’ board).',
   '- An issue blocked by an open issue (waiting_on) is not yours to start: say so, or work on its blocker.',
