@@ -25,6 +25,7 @@ export const SCAN_HOLD_MS = 24 * HOUR_MS; // how old the breakdown may get while
 export const SCAN_MIN_BYTES = 200_000_000; // smaller folders are left out of the breakdown
 export const SCAN_DEPTH = 4; // deep enough to name what fills a folder (home/.local/share/docker)
 export const BUDGET_EVERY_MS = 10 * MINUTE_MS; // the disk budget ([storage] budget) is measured again this often, and after a cleanup
+export const TRIM_UNIT = 'agentlab-fstrim.service'; // trims every disk of agentlab's (agentctl writes it)
 
 // Alerts to admins' phones (watch/alerts.ts): how often it looks, and when memory counts as under pressure.
 export const ALERTS_EVERY_MS = 15_000;

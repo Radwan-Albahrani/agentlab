@@ -365,8 +365,14 @@ export function fstrimScript(paths: readonly string[]): string {
     `log=${files.fstrimLog}`,
     'status=ok',
     'said=',
+    'seen=',
     `for m in ${paths.map((p) => `'${p}'`).join(' ')}; do`,
     '  mountpoint -q "$m" || continue',
+    // folders of one disk are trimmed once
+    '  disk=$(findmnt -vno SOURCE "$m" | tail -n 1)',
+    '  disk=${disk:-$m}',
+    '  case "$seen " in *" $disk "*) continue ;; esac',
+    '  seen="$seen $disk"',
     '  out=$(fstrim -v "$m" 2>&1) || status=failed',
     '  said="$said; $out"', // fstrim names the path in what it prints, ok or not
     'done',

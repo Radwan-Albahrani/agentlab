@@ -137,6 +137,14 @@ export function summarize(
   return { at, budget, used, pct, pool, level: wsl ? worst(pool, wsl.level) : pool, parts, wsl };
 }
 
+// The budget with `held` counted as free on the WSL disk: space freed in the agents' disks that the next trim gives back.
+// A disk about to be full stays as it was read, since that space is not there yet.
+export function withHeld(b: Budget, held: number): Budget {
+  if (!b.wsl || b.wsl.level === 'block' || held <= 0) return b;
+  const wsl = diskOf(b.wsl.size, Math.min(b.wsl.size, b.wsl.free + held));
+  return { ...b, wsl, level: worst(b.pool, wsl.level) };
+}
+
 // The parts in the pool past their own share.
 export function overCap(b: Budget): Part[] {
   return b.parts.filter((p) => p.inPool && p.cap > 0 && p.bytes > p.cap);

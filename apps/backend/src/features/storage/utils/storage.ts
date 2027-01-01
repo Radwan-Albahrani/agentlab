@@ -3,8 +3,9 @@
 import { relative } from 'node:path';
 import { gigabytes } from '@agentlab/core/size-rules';
 import type { Usage, Use } from '@agentlab/core/host';
-import { type Disk, gb, type Level, worst } from '@agentlab/core/storage';
+import { type Disk, gb, type Level, withHeld, worst } from '@agentlab/core/storage';
 import { freshStored, measure, placesOf } from '@agentlab/platform/storage/measure';
+import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import type { Host } from '@/core/host-context.ts';
 import { usageOf } from '@/core/utils/disk-budget.ts';
 import {
@@ -21,6 +22,9 @@ import { now } from '@/core/utils/clock.ts';
 import { usageToFile } from '@/core/utils/usage-file.ts';
 import type { WatchStore } from '@/core/watch-folder.ts';
 
+const TRIM_HELD = 4e9; // bytes
+const TRIM_EVERY_MS = 10 * MINUTE_MS;
+
 export const SCAN_UNIT = 'agentlab-watch-scan';
 export const BUDGET_UNIT = 'agentlab-watch-budget';
 export const MOUNTS = '/proc/self/mounts';
@@ -30,6 +34,7 @@ export interface StorageState {
   alerted?: Record<string, number>; // storage key -> level last alerted
   unmounted?: string[];
   wsl?: Level; // the WSL disk's level last seen
+  trimmed?: number; // when freed space held back in the agents' disks last started a trim (epoch ms)
 }
 
 // The mount points in the text of /proc/self/mounts, in order (the last mount at a path is the one in use).
@@ -182,13 +187,21 @@ export function scannedRows(store: WatchStore): [string, string, number][] {
   );
 }
 
-// The disk budget measured now into usage.json (in its own unit: du and docker take seconds).
-export function measureBudget(host: Host): void {
+// Whether the agents' disks hold back enough freed space for a trim: while agents write all the time, the kernel's own
+// discards fall behind by gigabytes an hour.
+export function heldDue(held: number, state: StorageState, at: number): boolean {
+  return held >= TRIM_HELD && at - (state.trimmed ?? 0) >= TRIM_EVERY_MS;
+}
+
+// The disk budget measured now into usage.json (in its own unit: du and docker take seconds). `held`: the freed space the
+// agents' disks hold back, read once the rest is measured.
+export function measureBudget(host: Host, held: () => number): void {
   const at = now();
   const scan = usageOf(host.store)?.scan;
   const rows = scan?.stored ? scan.items.filter((i) => i.path === '') : [];
   const stored = freshStored(new Map(rows.map((i) => [i.agent, i.bytes])), scan?.at ?? 0, at);
-  const budget = measure(placesOf(host.cluster()), undefined, at, stored);
+  const measured = measure(placesOf(host.cluster()), undefined, at, stored);
+  const budget = withHeld(measured, held());
   saveUsage(host.store, { ...usageOf(host.store), budget });
 }
 

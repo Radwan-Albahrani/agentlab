@@ -19,6 +19,7 @@ import {
   MEMORY_STALL_MIN,
   MEMORY_SOME_AVG10,
   MEMORY_FULL_AVG10,
+  TRIM_UNIT,
 } from '@/core/utils/host-settings.ts';
 import { containersOf, StacksInventoryService } from '@/features/stacks/index.ts';
 import { hostAgentFolder } from '@/features/storage/index.ts';
@@ -75,8 +76,6 @@ export interface AlertsApplier {
   readonly check: Effect.Effect<void, CheckFailed>;
   readonly notices: Effect.Effect<AlertNotice[]>; // the recent ones, newest first
 }
-
-const TRIM_UNIT = 'agentlab-fstrim.service';
 
 export class AlertsApplierService extends Context.Service<AlertsApplierService, AlertsApplier>()(
   'agentlab/alerts/AlertsApplierService',

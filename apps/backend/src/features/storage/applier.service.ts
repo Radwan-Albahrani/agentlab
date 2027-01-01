@@ -2,23 +2,25 @@
 // per-folder breakdown and the budget's measure, each run in a unit of its own by the watcher (usage.json).
 import { existsSync } from 'node:fs';
 import { availableParallelism, loadavg } from 'node:os';
-import { basename } from 'node:path';
+import { basename, join } from 'node:path';
 import type { Use } from '@agentlab/core/host';
 import { emailKey } from '@agentlab/core/person-rules';
 import { wide } from '@agentlab/platform/log/wide';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer } from 'effect';
 import { agentsOf, HostContext } from '@/core/host-context.ts';
+import { startUnit } from '@/core/run.ts';
 import { failing, type CheckFailed } from '@/core/errors.ts';
 import { now } from '@/core/utils/clock.ts';
 import { lastBudget, usageOf } from '@/core/utils/disk-budget.ts';
-import { BUDGET_EVERY_MS, SCAN_DEPTH, SCAN_MIN_BYTES } from '@/core/utils/host-settings.ts';
+import { BUDGET_EVERY_MS, SCAN_DEPTH, SCAN_MIN_BYTES, TRIM_UNIT } from '@/core/utils/host-settings.ts';
 import { StorageDisksService } from './disks.service.ts';
 import { StorageStoredService } from './stored.service.ts';
 import {
   alert,
   breakdown,
   cleanedSince,
+  heldDue,
   measureBudget,
   saveUsage,
   scanDue,
@@ -43,6 +45,15 @@ export class StorageApplierService extends Context.Service<StorageApplierService
     const host = yield* HostContext;
     const disks = yield* StorageDisksService;
     const stored = yield* StorageStoredService;
+
+    // The freed space the agents' disks hold back from the machine's disk.
+    const held = (): number => {
+      const { mode, pool_image } = host.cluster().storage;
+      const units = agentsOf(host).flatMap((a) => (a.storage_unit ? [a.storage_unit] : []));
+      const image = (unit: string): string =>
+        mode === 'per-person' ? join(host.paths.disks, `${basename(unit)}.img`) : pool_image;
+      return disks.held(Object.fromEntries(units.map((u) => [u, image(u)])));
+    };
 
     const check = (state: StorageState) =>
       Effect.gen(function* checking() {
@@ -92,6 +103,10 @@ export class StorageApplierService extends Context.Service<StorageApplierService
         state.unmounted = unmounted;
         for (const [unit, use] of Object.entries(units))
           if (use) yield* Effect.promise(() => alert(host, state, unit, `${basename(unit)} disk`, use));
+        if (heldDue(held(), state, now())) {
+          state.trimmed = now();
+          yield* Effect.promise(() => startUnit(host.run, TRIM_UNIT));
+        }
         const wsl = lastBudget(host.store)?.wsl;
         if (wsl)
           yield* Effect.promise(() => wslCleanup(host, state, wsl)); // its alerts are the budget's (alerts.ts)
@@ -153,7 +168,7 @@ export class StorageApplierService extends Context.Service<StorageApplierService
         wide('host.storage.scan'),
       ),
       budget: Effect.sync(() => {
-        measureBudget(host);
+        measureBudget(host, held);
       }).pipe(
         Effect.catchDefect((defect) => Effect.fail(failing('budget')(defect))),
         wide('host.storage.budget'),
