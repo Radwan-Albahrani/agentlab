@@ -38,8 +38,6 @@ export class BoardsService extends Context.Service<
     readonly grants: (board: string) => Effect.Effect<GrantRow[]>;
     readonly statuses: (board: string) => Effect.Effect<StatusRow[]>;
     readonly status: (board: string, id: string) => Effect.Effect<StatusRow | undefined>;
-    // a status by its id or its name (case aside)
-    readonly statusByRef: (board: string, ref: string) => Effect.Effect<StatusRow | undefined>;
     readonly roleStatus: (board: string, role: StatusRole) => Effect.Effect<StatusRow, StatusMissing>;
     // status() over these boards' statuses, read at once
     readonly statusLookup: (boards: string[]) => Effect.Effect<StatusOf>;
@@ -120,12 +118,6 @@ export class BoardsService extends Context.Service<
       grants: repo.grantsOfBoard,
       statuses,
       status: (board, id) => Effect.map(repo.statuses(board), (rows) => rows.find((s) => s.id === id)),
-      statusByRef: (board, ref) => {
-        const want = ref.trim().toLowerCase();
-        return Effect.map(statuses(board), (rows) =>
-          rows.find((s) => s.id.toLowerCase() === want || s.name.toLowerCase() === want),
-        );
-      },
       roleStatus: (board, role) =>
         Effect.flatMap(statuses(board), (rows) => {
           const found = rows.find((s) => s.role === role);

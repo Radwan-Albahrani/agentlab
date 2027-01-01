@@ -9,6 +9,7 @@ import { CompanionsViewService } from '@/features/companions/index.ts';
 import { McpUnanswered } from './errors.ts';
 import { DocketMcpMcp } from './mcp.ts';
 import { DocketMcpSessionService, type Session } from './session.service.ts';
+import { withIssue } from './utils/aliases.ts';
 
 const MAX_SESSIONS = 500;
 
@@ -40,7 +41,7 @@ export class DocketMcpService extends Context.Service<
           yield* opening.list(session, new Set<Tool>(companions.toolsOf(who.agent, who.companion)), defs);
           const transport = session.transport;
           return yield* Effect.tryPromise({
-            try: () => transport.handle(message),
+            try: () => transport.handle(withIssue(message, defs)),
             catch: (error) => new McpUnanswered({ message: error instanceof Error ? error.message : String(error) }),
           });
         }),

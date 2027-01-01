@@ -32,15 +32,16 @@ const GRANTS: Record<Tool, { title: string; description: string }> = {
     description:
       'Boards, statuses, labels, projects, cycles and members (list_boards, list_statuses, list_labels, list_projects, list_cycles, list_members).',
   },
-  create_issue: { title: 'Create issues', description: 'New issues on its boards (create_issue).' },
+  create_issue: { title: 'Create issues', description: 'New issues on its boards (create_issue, create_issues).' },
   update_issue: {
     title: 'Edit issues',
     description:
-      'Change an issue’s fields and links (update_issue, add_link, remove_link); archive on their agents’ board (archive_issue).',
+      'Change an issue’s fields and links (update_issue, update_issues, add_link, remove_link); archive on their agents’ board (archive_issue).',
   },
   move_issue: {
     title: 'Move issues',
-    description: 'Change an issue’s status, or move it to another board (update_issue’s status, move_to_board).',
+    description:
+      'Change an issue’s status, or move it to another board (the status in update_issue and update_issues, move_to_board).',
   },
   comment: {
     title: 'Comment',

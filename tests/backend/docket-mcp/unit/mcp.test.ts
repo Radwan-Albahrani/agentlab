@@ -240,6 +240,7 @@ describe('which tools a chat gets', () => {
       'get_issue_history',
       'get_branch_name',
       'update_issue',
+      'update_issues',
       'add_link',
       'remove_link',
       'create_comment',
