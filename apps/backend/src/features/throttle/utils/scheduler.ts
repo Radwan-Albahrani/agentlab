@@ -24,6 +24,7 @@ export interface ThrottleJob {
   estimateMb: number;
   known: boolean; // a measured peak exists for this signature, or its tool never reports one
   quick: boolean; // most of its last runs took seconds
+  usualMs: number; // how long it usually runs
   review?: boolean; // asked for by a review's chat
   heldBy?: HoldReason; // set by toAdmit on a job it leaves waiting
   cores: number; // the processors it is expected to keep busy
@@ -98,6 +99,9 @@ function reviewsFirst(queued: ThrottleJob[], running: ThrottleJob[], now: number
 // processors or the disk.
 export const isLight = (job: ThrottleJob): boolean => job.known && (job.quick || job.estimateMb <= LIGHT_MB);
 
+// A job waits for cores no longer than it usually runs: sharing them costs it less than waiting on.
+const sharesCores = (job: ThrottleJob, now: number): boolean => now - job.created >= job.usualMs;
+
 // A running job others give way to: neither light nor an open dev server.
 const isBusy = (job: ThrottleJob): boolean => !isLight(job) && (job.ranMs < SETTLE_MS || job.nowCores >= IDLE_CORES);
 
@@ -143,7 +147,7 @@ export function toAdmit(
       job.heldBy = 'agent memory';
       continue;
     }
-    if (fullAgents.has(job.agent) && !isLight(job)) {
+    if (fullAgents.has(job.agent) && !isLight(job) && !sharesCores(job, now)) {
       job.heldBy = 'free processor cores';
       continue;
     }
@@ -177,6 +181,7 @@ export function toAdmit(
     // like pressure, only while a heavy job it gives way to runs, here in the same agent
     if (
       !isLight(job) &&
+      !sharesCores(job, now) &&
       waitsFor(job).some((j) => j.agent === job.agent && isBusy(j)) &&
       job.cores > freeCores(job, busy.get(job.agent) ?? 0, running)
     ) {

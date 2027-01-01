@@ -9,9 +9,8 @@ import type { FsError } from '@agentlab/platform/io/errors';
 import { pyDumps } from '@agentlab/platform/utils/json';
 import { Context, Effect, Layer } from 'effect';
 import { HostContext } from '@/core/host-context.ts';
-import { DEFAULT_CORES, DEFAULT_MB, DEFAULT_OTHER_MB, PEAK_HISTORY, PEAK_MARGIN, QUICK_MS } from './utils/settings.ts';
-
-type Measured = Record<string, number[]>; // by job signature, the last few runs
+import { DEFAULT_CORES, DEFAULT_MB, DEFAULT_OTHER_MB, PEAK_MARGIN, QUICK_MS, UNTIMED_MS } from './utils/settings.ts';
+import { Runs, type Measured } from './utils/runs.ts';
 
 interface Peaks {
   readonly known: (signature: string) => Effect.Effect<boolean>;
@@ -20,6 +19,7 @@ interface Peaks {
   readonly estimateCores: (signature: string) => Effect.Effect<number>;
   readonly recordCores: (signature: string, cores: number) => Effect.Effect<void, FsError>;
   readonly quick: (signature: string) => Effect.Effect<boolean>; // most of its last runs ended within QUICK_MS
+  readonly usualMs: (signature: string) => Effect.Effect<number>; // the middle of its last runs
   readonly recordTime: (signature: string, ms: number) => Effect.Effect<void, FsError>;
 }
 
@@ -44,35 +44,43 @@ export class ThrottlePeaksService extends Context.Service<ThrottlePeaksService, 
       }
       return measured;
     };
-    const history = load('peaks.json');
-    const cores = load('cores.json');
-    const times = load('times.json');
-    const keep = (file: string, into: Measured, signature: string, value: number) =>
+    const history = new Runs(load('peaks.json'));
+    const cores = new Runs(load('cores.json'));
+    const times = new Runs(load('times.json'));
+    const keep = (file: string, into: Runs, signature: string, value: number) =>
       Effect.suspend(() => {
-        into[signature] = [...(into[signature] ?? []), value].slice(-PEAK_HISTORY);
+        into.add(signature, value);
         // the bytes the Python host wrote
         return Effect.andThen(
           mkdir(dir, { recursive: true }),
-          writeFileAtomicEffect(join(dir, file), pyDumps(into, { indent: 1, sortKeys: true })),
+          writeFileAtomicEffect(join(dir, file), pyDumps(into.measured, { indent: 1, sortKeys: true })),
         );
       });
     return {
-      known: (signature) => Effect.sync(() => signature in history),
+      known: (signature) => Effect.sync(() => history.of(signature).length > 0),
       estimateMb: (signature, tool) =>
         Effect.sync(() => {
-          const seen = history[signature];
-          if (seen?.length) return Math.round(Math.max(...seen) * PEAK_MARGIN);
+          const seen = history.of(signature);
+          if (seen.length) return Math.round(Math.max(...seen) * PEAK_MARGIN);
           return DEFAULT_MB[tool] ?? DEFAULT_OTHER_MB;
         }),
       record: (signature, peakMb) => keep('peaks.json', history, signature, peakMb),
       // the most it was seen to use: a run that had to share the processors shows too little
       estimateCores: (signature) =>
-        Effect.sync(() => (cores[signature]?.length ? Math.max(...cores[signature]) : DEFAULT_CORES)),
+        Effect.sync(() => {
+          const used = cores.of(signature);
+          return used.length ? Math.max(...used) : DEFAULT_CORES;
+        }),
       recordCores: (signature, used) => keep('cores.json', cores, signature, used),
       quick: (signature) =>
         Effect.sync(() => {
-          const ran = times[signature] ?? [];
+          const ran = times.of(signature);
           return ran.filter((ms) => ms <= QUICK_MS).length > ran.length / 2;
+        }),
+      usualMs: (signature) =>
+        Effect.sync(() => {
+          const ran = times.of(signature).toSorted((a, b) => a - b);
+          return ran[Math.floor(ran.length / 2)] ?? UNTIMED_MS;
         }),
       recordTime: (signature, ms) => keep('times.json', times, signature, ms),
     };

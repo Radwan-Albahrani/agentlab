@@ -40,6 +40,7 @@ import {
   OTHERS_TURN_MS,
   PEAK_MARGIN,
   QUICK_MS,
+  UNTIMED_MS,
 } from '#backend/src/features/throttle/utils/settings.ts';
 import * as handshake from '#backend/src/features/throttle/utils/spool.ts';
 import { coresOver, cpuUsec } from '#backend/src/features/throttle/utils/facts.ts';
@@ -124,6 +125,7 @@ function job(
     estimateMb: mb,
     known: o.known ?? true,
     quick: false,
+    usualMs: UNTIMED_MS,
     cores: 0,
     nowCores: 0,
     ranMs: 0,
@@ -198,6 +200,14 @@ describe('heavy jobs are admitted by cores', () => {
     expect(admit([job('sara', 1, 2 * GB, { admitted: true }), quick], { io: 90, cpu: 99 })).toEqual([quick.id]);
     expect(byCores([running(4), { ...quick, known: false }])).toEqual(['free processor cores']);
     expect(admit([job('sara', 1, 2 * GB, { admitted: true }), { ...quick, estimateMb: 40 * GB }])).toEqual([]);
+  });
+
+  test('a job waits for cores no longer than it usually runs, also behind one that waits on', () => {
+    // byCores looks at 1000 ms
+    const due = { ...cored(3, 3), created: 100, usualMs: 900 };
+    expect(byCores([running(4), { ...due, created: 101 }])).toEqual(['free processor cores']);
+    expect(byCores([running(4), cored(2, 3), due])).toEqual(['free processor cores', 'go']);
+    expect(byCores([running(4), { ...due, estimateMb: 40 * GB }])).toEqual(['pool memory']);
   });
 
   test("a review's job waits for cores only behind another review's", () => {
@@ -345,6 +355,39 @@ test('a command is quick when most of its last runs took seconds', () => {
   expect(Effect.runSync(peaks.quick('x'))).toBe(true);
   for (const ms of [60_000, 70_000]) Effect.runSync(peaks.recordTime('x', ms));
   expect(Effect.runSync(ThrottlePeaksService.make(dir).quick('x'))).toBe(false);
+  rmSync(dir, { recursive: true });
+});
+
+test('a command on a new file is judged by its runs on other files, in the same repository', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'throttle-alike-'));
+  const lint = (file: string, at = 'shop') => `bun node_modules/.bin/oxlint ${file} @ ${at}`;
+  const first = ThrottlePeaksService.make(dir);
+  for (const [n, file] of ['src/a.ts', 'src/b.tsx'].entries()) {
+    Effect.runSync(first.record(lint(file), 20 + n * 80));
+    Effect.runSync(first.recordCores(lint(file), 0.5 + n));
+    Effect.runSync(first.recordTime(lint(file), 300 + n * 200));
+  }
+  // as learned, and as read again from the files
+  for (const peaks of [first, ThrottlePeaksService.make(dir)]) {
+    expect(Effect.runSync(peaks.known(lint('new.config.js')))).toBe(true);
+    expect(Effect.runSync(peaks.estimateMb(lint('new.config.js'), 'bun'))).toBe(Math.round(100 * PEAK_MARGIN));
+    expect(Effect.runSync(peaks.estimateCores(lint('new.config.js')))).toBe(1.5);
+    expect(Effect.runSync(peaks.quick(lint('new.config.js')))).toBe(true);
+    expect(Effect.runSync(peaks.usualMs(lint('new.config.js')))).toBe(500);
+    // its own runs come first; a folder or another repository says nothing
+    expect(Effect.runSync(peaks.estimateMb(lint('src/a.ts'), 'bun'))).toBe(Math.round(20 * PEAK_MARGIN));
+    expect(Effect.runSync(peaks.known(lint('src')))).toBe(false);
+    expect(Effect.runSync(peaks.known(lint('new.config.js', 'other')))).toBe(false);
+  }
+  rmSync(dir, { recursive: true });
+});
+
+test('how long a command usually runs is the middle of its last runs', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'throttle-usual-'));
+  const peaks = ThrottlePeaksService.make(dir);
+  expect(Effect.runSync(peaks.usualMs('x'))).toBe(UNTIMED_MS);
+  for (const ms of [90_000, 15_000, 16_000]) Effect.runSync(peaks.recordTime('x', ms));
+  expect(Effect.runSync(peaks.usualMs('x'))).toBe(16_000);
   rmSync(dir, { recursive: true });
 });
 

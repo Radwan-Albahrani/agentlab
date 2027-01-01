@@ -8,7 +8,7 @@ import { ThrottleProcService } from '#backend/src/features/throttle/proc.service
 import { ThrottleRunService } from '#backend/src/features/throttle/run.service.ts';
 import { ThrottleSpoolService } from '#backend/src/features/throttle/spool.service.ts';
 import { refusedWhy } from '#backend/src/features/throttle/utils/spool.ts';
-import { describe, type Options } from '#backend/src/features/throttle/utils/throttle-run.ts';
+import { alikeOf, describe, type Options } from '#backend/src/features/throttle/utils/throttle-run.ts';
 
 const procs = ThrottleProcService.make();
 const plainDir = ThrottleSpoolService.make().plainDir;
@@ -262,4 +262,15 @@ test('a whole run with a broker: job, go, the leader mark while it runs, then th
   } finally {
     clearInterval(broker);
   }
+});
+
+test('what a command works on is left out, never the program it runs', () => {
+  expect(alikeOf('npx eslint src/a.ts @ shop')).toBe('npx eslint <file> @ shop');
+  for (const own of [
+    'bun scripts/build.ts @ shop',
+    'bun run build.ts @ shop',
+    'npx tsx seed.ts @ shop',
+    'npx eslint src @ shop',
+  ])
+    expect(alikeOf(own)).toBeUndefined();
 });
