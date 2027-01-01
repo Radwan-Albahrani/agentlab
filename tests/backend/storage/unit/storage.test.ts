@@ -58,6 +58,12 @@ describe('fill alerts', () => {
     expect(host.events.list(['alert']).map((e) => e.title)).toEqual(['💾 sara disk 92% full', '💾 sara disk 85% full']);
   });
 
+  test('a disk is as full as the space left says, not its size: a file system keeps some for itself', async () => {
+    const { host, enqueued } = fakeHost();
+    await storage.alert(host, {}, '/p/pool', 'pool disk', { size: 107e9, used: 81e9, avail: 16e9 }); // 76% of its size
+    expect(enqueued.map((e) => e.data)).toEqual([{ why: 'pool disk at 84%' }]);
+  });
+
   test('the WSL disk rising to its warn or block level runs the cleanup (the Docker GC with it), once per rise', async () => {
     const { host, enqueued } = fakeHost();
     const state: storage.StorageState = {};

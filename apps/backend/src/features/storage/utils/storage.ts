@@ -58,7 +58,9 @@ export function alertChange(pct: number, alerted: number): ['up' | 'down', numbe
 }
 
 export async function alert(host: Host, state: StorageState, key: string, label: string, use: Use): Promise<void> {
-  const pct = use.size ? (100 * use.used) / use.size : 0;
+  // of what files can take: a file system keeps part of its size for itself (btrfs up to a tenth)
+  const room = use.used + use.avail;
+  const pct = room ? (100 * use.used) / room : 0;
   state.alerted ??= {};
   const alerted = state.alerted;
   const change = alertChange(pct, alerted[key] ?? 0);
